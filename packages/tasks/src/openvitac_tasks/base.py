@@ -6,11 +6,12 @@ bindings — and produce the pure :class:`openvitac_spec.SceneSpec` consumed by
 build time.  This package imports on any machine; it must not import
 ``openvitac_sim``, isaaclab, pxr, or pyuipc.
 
-The scripted policy is callable task content: ``expert`` is a factory
-returning one per-episode :class:`ExpertPolicy`, and ``success`` is a per-tick
-verdict generator, both typed against :class:`ExpertWorld`.  The collector
-applies each Action, steps physics once, and advances the success iterator; the
-first True ends the episode.  The capability-gated gripper handle does not
+The scripted policy is callable task content: ``expert`` is a factory taking the
+task and returning one per-episode :class:`ExpertPolicy`, and ``success`` is a
+per-tick verdict generator, both written against
+:class:`openvitac_tasks.context.TaskContext`; the collector builds that context
+and applies each Action, steps physics once, and advances the success iterator.
+The first True ends the episode.  The capability-gated gripper handle does not
 mention a sensor variant.
 """
 
@@ -98,7 +99,7 @@ class Task:
     cameras: tuple[CameraSpec, ...]  # every entry is recorded, keyed by ``role``
     actors: tuple[Actor, ...]  # includes the infrastructure plate explicitly
     instruction: str
-    expert: Callable[[], ExpertPolicy]
+    expert: Callable[[Task], ExpertPolicy]
     success: SuccessFn
     light: LightSpec = field(default_factory=LightSpec)
     joints: tuple[Joint, ...] = ()  # mechanism links between actors

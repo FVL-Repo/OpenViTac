@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 from .embodiment import EmbodimentSpec
 from .sensor import SensorBinding
@@ -58,9 +59,17 @@ class DepthCameraCfg:
     ] = "distance_to_image_plane"
 
 
+class PoseWorld(Protocol):
+    """The one thing an :class:`Actor` handle reads a world for."""
+
+    def object_pose(self, prim_path: str, /) -> tuple[Vec3, Quat]:
+        """Ground-truth world pose ``(pos, quat_xyzw)`` of the actor at a path."""
+        ...
+
+
 @dataclass(frozen=True)
 class Actor:
-    """A USD prop's spawn description.
+    """A USD prop's spawn description, and the handle a task reads it through.
 
     ``authority`` selects the solver that owns a dynamic actor: PhysX simulates the
     USD body directly, while ``uipc`` keeps a kinematic non-colliding PhysX proxy
@@ -76,6 +85,13 @@ class Actor:
     ``abd`` (the default) or ``fem``.  FEM requires ``youngs_mpa`` and ``poisson``
     and is only valid on dynamic ``uipc`` actors; PhysX and static actors have no
     tactile material of their own.
+
+    A task declares each prop once, as a module constant, and then uses that
+    constant as the handle for the scene *and* for every pose it reads: no prim
+    path is written twice, and an object's grasp width travels with the object.
+    ``name`` is the task-local short id -- :attr:`id` falls back to the prim
+    path's leaf -- and ``span_m`` is the width the pads close across, which only
+    a grasped object has.
     """
 
     usd: str
@@ -92,6 +108,41 @@ class Actor:
     constitution: Literal["abd", "fem"] = "abd"
     youngs_mpa: float | None = None  # FEM Young's modulus
     poisson: float | None = None  # FEM Poisson's ratio
+    name: str = ""  # task-local short id; empty means the prim path's leaf
+    span_m: float | None = None  # grasped width, on a grasped object only
+
+    @property
+    def id(self) -> str:
+        """Short id: :attr:`name`, or the prim path's last segment."""
+        return self.name or self.prim_path.rsplit("/", 1)[-1]
+
+    def pose(self, world: PoseWorld) -> tuple[Vec3, Quat]:
+        """Current world pose ``(pos, quat_xyzw)``, read through the full path."""
+        return world.object_pose(self.prim_path)
+
+    def track(
+        self,
+        world: PoseWorld,
+        *,
+        dz: float = 0.0,
+        offset: Vec3 = (0.0, 0.0, 0.0),
+    ) -> Callable[[], Vec3]:
+        """Reader for this actor's position, shifted by ``offset`` then ``dz``.
+
+        Every call re-reads the pose, which is what keeps a goal attached to an
+        object a previous step may have pushed: a move samples its target on the
+        tick it starts.
+        """
+
+        def read() -> Vec3:
+            pos, _ = world.object_pose(self.prim_path)
+            return (
+                pos[0] + offset[0],
+                pos[1] + offset[1],
+                pos[2] + offset[2] + dz,
+            )
+
+        return read
 
     def __post_init__(self) -> None:
         if self.authority not in ("uipc", "physx"):
@@ -148,6 +199,12 @@ class Actor:
             raise ValueError(
                 "actor youngs_mpa/poisson only apply to constitution='fem'"
             )
+        if "/" in self.name:
+            raise ValueError(
+                f"actor name must be one path segment, got {self.name!r}"
+            )
+        if self.span_m is not None and self.span_m <= 0.0:
+            raise ValueError(f"actor span_m must be positive, got {self.span_m!r}")
 
 
 @dataclass(frozen=True)

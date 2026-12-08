@@ -20,9 +20,11 @@ from openvitac_spec import (
     Joint,
     LightSpec,
     MountSpec,
+    Quat,
     RobotAssetRef,
     SceneSpec,
     SensorBinding,
+    Vec3,
     XenseWSSensor,
     gsmini_pair,
     neote_pair,
@@ -454,6 +456,71 @@ class ImportBoundaryTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         loaded = json.loads(result.stdout)
         self.assertEqual(loaded, [])
+
+
+class _PoseWorld:
+    """Records the path every read arrives on; answers with a fixed pose."""
+
+    def __init__(self, pos: Vec3) -> None:
+        self.pos = pos
+        self.reads: list[str] = []
+
+    def object_pose(self, prim_path: str) -> tuple[Vec3, Quat]:
+        self.reads.append(prim_path)
+        return self.pos, (0.0, 0.0, 0.0, 1.0)
+
+
+class ActorHandleTests(unittest.TestCase):
+    """``Actor`` is the task-side handle, not only a spawn description."""
+
+    def test_id_is_the_name_or_the_prim_path_leaf(self) -> None:
+        implicit = Actor("block.usd", "/World/actors/block", authority="uipc")
+        self.assertEqual(implicit.id, "block")
+        named = Actor("block.usd", "/World/actors/block", authority="uipc", name="cube")
+        self.assertEqual(named.id, "cube")
+
+    def test_pose_reads_the_full_prim_path(self) -> None:
+        actor = Actor("block.usd", "/World/actors/block", authority="uipc")
+        world = _PoseWorld((0.4, 0.1, 0.03))
+        pos, quat = actor.pose(world)
+        self.assertEqual(pos, (0.4, 0.1, 0.03))
+        self.assertEqual(quat, (0.0, 0.0, 0.0, 1.0))
+        # Not the leaf: the world is asked for the actor's whole path.
+        self.assertEqual(world.reads, ["/World/actors/block"])
+
+    def test_track_re_reads_the_pose_on_every_call(self) -> None:
+        actor = Actor("block.usd", "/World/actors/block", authority="uipc")
+        world = _PoseWorld((0.4, 0.1, 0.03))
+        track = actor.track(world, dz=0.035)
+        self.assertEqual(track(), (0.4, 0.1, 0.065))
+        world.pos = (0.5, 0.2, 0.03)
+        self.assertEqual(track(), (0.5, 0.2, 0.065))
+        self.assertEqual(world.reads, ["/World/actors/block"] * 2)
+
+    def test_track_shifts_by_the_offset_and_dz(self) -> None:
+        actor = Actor("block.usd", "/World/actors/block", authority="uipc")
+        world = _PoseWorld((0.4, 0.1, 0.03))
+        got = actor.track(world, dz=-0.01, offset=(0.0, 0.0, 0.02))()
+        for a, b in zip(got, (0.4, 0.1, 0.04), strict=True):
+            self.assertAlmostEqual(a, b, places=12)
+
+    def test_span_m_is_optional_and_positive(self) -> None:
+        plain = Actor("block.usd", "/World/actors/block", authority="uipc")
+        self.assertIsNone(plain.span_m)
+        grasped = Actor(
+            "block.usd", "/World/actors/block", authority="uipc", span_m=0.015
+        )
+        self.assertEqual(grasped.span_m, 0.015)
+        for bad in (0.0, -0.001):
+            with self.assertRaisesRegex(ValueError, "span_m"):
+                Actor(
+                    "block.usd",
+                    "/World/actors/block",
+                    authority="uipc",
+                    span_m=bad,
+                )
+        with self.assertRaisesRegex(ValueError, "one path segment"):
+            Actor("block.usd", "/World/actors/block", authority="uipc", name="a/b")
 
 
 if __name__ == "__main__":

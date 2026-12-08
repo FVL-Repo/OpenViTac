@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any, cast
 
 from openvitac_cli.commands.collect import _run_expert_rollout
@@ -95,6 +96,13 @@ def _never_success(world: object) -> Iterator[bool]:
         yield False
 
 
+def _TASK(expert: Any, success: Any) -> Any:
+    """The parts of a task the rollout reads: an expert factory and a gate."""
+    return SimpleNamespace(
+        name="rollout_fake", actors=(), expert=expert, success=success
+    )
+
+
 class RunStateRolloutTests(unittest.TestCase):
     def test_actions_are_applied_then_one_step_per_tick(self) -> None:
         scene = cast(Any, _FakeStateScene())
@@ -109,8 +117,7 @@ class RunStateRolloutTests(unittest.TestCase):
 
         outcome = _run_expert_rollout(
             scene,
-            lambda: policy,
-            success,
+            _TASK(lambda _task: policy, success),
             steps=100,
             sink=lambda obs: None,
             record_every=1,
@@ -135,8 +142,7 @@ class RunStateRolloutTests(unittest.TestCase):
 
         outcome = _run_expert_rollout(
             scene,
-            lambda: _TickPolicy(5),
-            success,
+            _TASK(lambda _task: _TickPolicy(5), success),
             steps=100,
             sink=lambda obs: None,
             record_every=1,
@@ -158,8 +164,7 @@ class RunStateRolloutTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "success boom"):
             _run_expert_rollout(
                 scene,
-                lambda: _TickPolicy(4),
-                success,
+                _TASK(lambda _task: _TickPolicy(4), success),
                 steps=10,
                 sink=lambda obs: None,
                 record_every=1,
@@ -184,8 +189,7 @@ class RunStateRolloutTests(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "must return an Iterator"):
             _run_expert_rollout(
                 scene,
-                lambda: _TickPolicy(4),
-                cast(Any, success),
+                _TASK(lambda _task: _TickPolicy(4), cast(Any, success)),
                 steps=10,
                 sink=lambda obs: None,
                 record_every=1,
@@ -209,8 +213,7 @@ class RunStateRolloutTests(unittest.TestCase):
         scene = cast(Any, _FakeStateScene())
         outcome = _run_expert_rollout(
             scene,
-            raise_on_build,
-            _never_success,
+            _TASK(lambda _task: raise_on_build(), _never_success),
             steps=10,
             sink=lambda obs: None,
             record_every=1,
@@ -225,8 +228,7 @@ class RunStateRolloutTests(unittest.TestCase):
         scene = cast(Any, _FakeStateScene())
         outcome = _run_expert_rollout(
             scene,
-            lambda: _TickPolicy(4),
-            _never_success,
+            _TASK(lambda _task: _TickPolicy(4), _never_success),
             steps=100,
             sink=lambda obs: None,
             record_every=1,
@@ -249,8 +251,7 @@ class RunStateRolloutTests(unittest.TestCase):
 
         outcome = _run_expert_rollout(
             scene,
-            lambda: policy,
-            success,
+            _TASK(lambda _task: policy, success),
             steps=3,
             sink=lambda obs: None,
             record_every=1,
@@ -285,8 +286,7 @@ class RunStateRolloutTests(unittest.TestCase):
         scene = cast(Any, _FakeStateScene())
         outcome = _run_expert_rollout(
             scene,
-            _RaisingPolicy,
-            _never_success,
+            _TASK(lambda _task: _RaisingPolicy(), _never_success),
             steps=10,
             sink=frames.append,
             record_every=1,
@@ -316,8 +316,7 @@ class RunStateRolloutTests(unittest.TestCase):
         scene = cast(Any, _FakeStateScene())
         outcome = _run_expert_rollout(
             scene,
-            lambda: _TickPolicy(5),
-            success,
+            _TASK(lambda _task: _TickPolicy(5), success),
             steps=100,
             sink=lambda obs: None,
             record_every=1,
@@ -338,8 +337,7 @@ class RunStateRolloutTests(unittest.TestCase):
         scene = cast(Any, _FakeStateScene())
         outcome = _run_expert_rollout(
             scene,
-            lambda: _TickPolicy(5),
-            success,
+            _TASK(lambda _task: _TickPolicy(5), success),
             steps=100,
             sink=lambda obs: None,
             record_every=1,

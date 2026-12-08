@@ -23,7 +23,8 @@ from openvitac_spec import (
 )
 
 from ..base import Task
-from ..expert import Action, ExpertWorld
+from ..context import TaskContext
+from ..expert import Action, Quat, Vec3
 from ..motion import (
     Move,
     advance_move,
@@ -33,18 +34,8 @@ from ..motion import (
     quat_mul,
     quat_rotate,
 )
-from ..policy import (
-    CloseTo,
-    Command,
-    MoveEeTo,
-    OpenGripper,
-    Point,
-    Policy,
-    Sequence,
-)
-
-Vec3 = tuple[float, float, float]
-Quat = tuple[float, float, float, float]
+from ..policy import Policy
+from ..steps import Command, Sequence
 
 
 def _add(a: Vec3, b: Vec3) -> Vec3:
@@ -118,7 +109,6 @@ _UPPER_DRAWER_DENSITY = 205.7
 # shelf drag demands (mu m g = 2.5 * 3.2 N); the block tasks keep the 1 mm
 # default (7.85 N).
 _GRASP_OVERTRAVEL = 0.0015
-_HANDLE_WIDTH = 0.020
 
 # Nominal arm pose; the gripper opening comes from the embodiment, which is the
 # side that knows which tool is mounted.
@@ -132,15 +122,67 @@ _TASK_INITIAL_JOINT_POS = {
     "panda_joint7": 0.741,
 }
 
+_PLATE = Actor(
+    "plate.usda",
+    "/World/plate",
+    pos=(0.5, 0.0, 0.0),
+    dynamic=False,
+    authority="physx",
+    name="plate",
+)
+# A fixed UIPC body; its cavity-shaped box copy (not the hull) lets the
+# drawers slide inside and ride their shelves.
+_CABINET = Actor(
+    "pull_drawer/cabinet_body.usd",
+    "/World/actors/cabinet",
+    pos=_CABINET_POS,
+    rot=_CABINET_ROT_XYZW,
+    dynamic=False,
+    uipc_fixed_boxes=_CABINET_CAVITY_BOXES,
+    authority="physx",
+    name="cabinet",
+)
+# Never grasped or touched: a fixed body box keeps it in place without a
+# tet asset; only the visual usd keeps the hollow shape.
+_LOWER_DRAWER = Actor(
+    "pull_drawer/lower_drawer.usd",
+    "/World/actors/lower_drawer",
+    pos=_LOWER_DRAWER_POS,
+    rot=_CABINET_ROT_XYZW,
+    dynamic=False,
+    uipc_fixed_boxes=_LOWER_DRAWER_BOXES,
+    authority="physx",
+    name="lower_drawer",
+)
+# Solid-hull tet proxy. The shipped usd is a hollow shell (outer faces at
+# x +-75, y -105/105, z 0/50 mm; wall 5.5 mm at the sides, 4.2 mm floor -
+# the 2.46 mm figure is V/A). Closing the cavity faithfully needs
+# epsilon <= 3e-4 and 1.2 mm edges (1.96 M tets); nothing enters the
+# drawer in this task, so the hull - the exact outer silhouette
+# including the 20 mm nub - is a deliberate simplification.  ``span_m`` is that
+# nub: the only feature the pads close across.
+_UPPER_DRAWER = Actor(
+    "pull_drawer/upper_drawer.usd",
+    "/World/actors/upper_drawer",
+    pos=_UPPER_DRAWER_POS,
+    rot=_CABINET_ROT_XYZW,
+    authority="uipc",
+    tactile_mesh="pull_drawer/upper_drawer_tet.npz",
+    contact_object=True,
+    density=_UPPER_DRAWER_DENSITY,
+    name="upper_drawer",
+    span_m=0.020,
+)
 
-def _handle_world(world: ExpertWorld) -> Vec3:
+
+def _handle_world(ctx: TaskContext) -> Vec3:
     """World position of the upper drawer's grasp post (drawer-local point)."""
-    pos, quat = world.object_pose("upper_drawer")
+    pos, quat = ctx.pose(_UPPER_DRAWER)
     return _add(pos, quat_rotate(quat, _HANDLE_POS))
 
 
 def _hand_target(
-    world: ExpertWorld, handle: Vec3, quat: Quat, *, clearance: float
+    ctx: TaskContext, handle: Vec3, quat: Quat, *, clearance: float
 ) -> Vec3:
     """Hand-origin target whose pad midpoint sits at ``handle``.
 
@@ -148,13 +190,8 @@ def _hand_target(
     own axis with the asset's offset; the extra back-off in x keeps the sensor
     housings off the drawer face.
     """
-    hx, hy, hz = ee_for_tool_center(handle, quat, world.arm.tool, clearance=clearance)
+    hx, hy, hz = ee_for_tool_center(handle, quat, ctx.tool, clearance=clearance)
     return (hx - _GRASP_BACKOFF_X, hy, hz)
-
-
-def _move_ee(target: Point, quat: Quat, *, ticks: int) -> MoveEeTo:
-    """One legacy move to an EE point, then the 60-tick re-command."""
-    return MoveEeTo(target, quat, ticks=ticks, settle_ticks=60)
 
 
 class _PullSegment:
@@ -171,25 +208,25 @@ class _PullSegment:
         self._move: Move | None = None
         self._index = 0
 
-    def step(self, world: ExpertWorld, cmd: Command) -> Action | None:
+    def step(self, ctx: TaskContext, cmd: Command) -> Action | None:
         if self.finished:
             raise RuntimeError("pull already finished")
         if self._move is not None:
-            advanced = advance_move(world, self._move, cmd.gripper_qpos)
+            advanced = advance_move(ctx.world, self._move, cmd.gripper_qpos)
             if advanced is not None:
                 self._move, action = advanced
                 return action
             self._move = None
-            if next(_success(world), False):
+            if next(_success(ctx), False):
                 self.finished = True
                 return None
             if self._index + 1 >= _PULL_STEPS:
                 self.finished = True
                 return None
             self._index += 1
-        ex, ey, ez = world.arm.ee_pose()[0]
+        ex, ey, ez = ctx.arm.ee_pose()[0]
         self._move, action = begin_move(
-            world,
+            ctx.world,
             (ex - _PULL_SEGMENT, ey, ez),
             self.quat,
             ticks=60,
@@ -207,33 +244,33 @@ class _PullPolicy(Policy):
     300-tick close and the 60-tick re-command on every move.
     """
 
-    def plan(self, world: ExpertWorld) -> Sequence:
+    def plan(self, ctx: TaskContext) -> Sequence:
         """Read the live hand pose and chain the moves."""
-        _, quat = world.arm.ee_pose()
+        _, quat = ctx.arm.ee_pose()
 
         def handle() -> Vec3:
-            return _handle_world(world)
+            return _handle_world(ctx)
 
         def approach() -> Vec3:
-            return _hand_target(world, handle(), quat, clearance=_APPROACH_DISTANCE)
+            return _hand_target(ctx, handle(), quat, clearance=_APPROACH_DISTANCE)
 
         def descend() -> Vec3:
-            return _hand_target(world, handle(), quat, clearance=0.0)
+            return _hand_target(ctx, handle(), quat, clearance=0.0)
 
         return Sequence(
-            OpenGripper(hold_ticks=200),  # OPEN
-            _move_ee(approach, quat, ticks=200),  # APPROACH
-            _move_ee(descend, quat, ticks=250),  # DESCEND
-            CloseTo(
-                _HANDLE_WIDTH,
+            ctx.open_gripper(hold_ticks=200),  # OPEN
+            ctx.move_ee_to(approach, quat, ticks=200),  # APPROACH
+            ctx.move_ee_to(descend, quat, ticks=250),  # DESCEND
+            ctx.close_onto(  # CLOSE
+                _UPPER_DRAWER,
                 overtravel=_GRASP_OVERTRAVEL,
                 hold_ticks=300,
-            ),  # CLOSE
+            ),
             _PullSegment(quat),  # PULL
         )
 
 
-def _success(world: ExpertWorld) -> Iterator[bool]:
+def _success(ctx: TaskContext) -> Iterator[bool]:
     """Upper drawer pulled out >8 cm along its rail without being dragged askew.
 
     Displacement, yaw and drift are measured in the cabinet frame against the
@@ -242,8 +279,8 @@ def _success(world: ExpertWorld) -> Iterator[bool]:
     lateral gates.
     """
     while True:
-        (dx, dy, dz), drawer_quat = world.object_pose("upper_drawer")
-        (cx, cy, cz), cabinet_quat = world.object_pose("cabinet")
+        (dx, dy, dz), drawer_quat = ctx.pose(_UPPER_DRAWER)
+        (cx, cy, cz), cabinet_quat = ctx.pose(_CABINET)
         local = quat_rotate(quat_conjugate(cabinet_quat), (dx - cx, dy - cy, dz - cz))
         pull = local[1] - _UPPER_DRAWER_CLOSED_POS[1]
         z_drift = abs(local[2] - _UPPER_DRAWER_CLOSED_POS[2])
@@ -286,51 +323,10 @@ PullDrawer = Task(
         ),
     ),
     actors=(
-        Actor(
-            "plate.usda",
-            "/World/plate",
-            pos=(0.5, 0.0, 0.0),
-            dynamic=False,
-            authority="physx",
-        ),
-        # A fixed UIPC body; its cavity-shaped box copy (not the hull) lets the
-        # drawers slide inside and ride their shelves.
-        Actor(
-            "pull_drawer/cabinet_body.usd",
-            "/World/actors/cabinet",
-            pos=_CABINET_POS,
-            rot=_CABINET_ROT_XYZW,
-            dynamic=False,
-            uipc_fixed_boxes=_CABINET_CAVITY_BOXES,
-            authority="physx",
-        ),
-        # Never grasped or touched: a fixed body box keeps it in place without a
-        # tet asset; only the visual usd keeps the hollow shape.
-        Actor(
-            "pull_drawer/lower_drawer.usd",
-            "/World/actors/lower_drawer",
-            pos=_LOWER_DRAWER_POS,
-            rot=_CABINET_ROT_XYZW,
-            dynamic=False,
-            uipc_fixed_boxes=_LOWER_DRAWER_BOXES,
-            authority="physx",
-        ),
-        # Solid-hull tet proxy. The shipped usd is a hollow shell (outer faces at
-        # x +-75, y -105/105, z 0/50 mm; wall 5.5 mm at the sides, 4.2 mm floor -
-        # the 2.46 mm figure is V/A). Closing the cavity faithfully needs
-        # epsilon <= 3e-4 and 1.2 mm edges (1.96 M tets); nothing enters the
-        # drawer in this task, so the hull - the exact outer silhouette
-        # including the 20 mm nub - is a deliberate simplification.
-        Actor(
-            "pull_drawer/upper_drawer.usd",
-            "/World/actors/upper_drawer",
-            pos=_UPPER_DRAWER_POS,
-            rot=_CABINET_ROT_XYZW,
-            authority="uipc",
-            tactile_mesh="pull_drawer/upper_drawer_tet.npz",
-            contact_object=True,
-            density=_UPPER_DRAWER_DENSITY,
-        ),
+        _PLATE,
+        _CABINET,
+        _LOWER_DRAWER,
+        _UPPER_DRAWER,
     ),
     instruction="Grasp the upper drawer handle and pull the upper drawer open.",
     expert=_PullPolicy,

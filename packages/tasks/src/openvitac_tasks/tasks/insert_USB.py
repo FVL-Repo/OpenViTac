@@ -12,13 +12,16 @@ from openvitac_spec import (
     ActorPose,
     CameraSpec,
     PinholeIntrinsics,
+    ToolGeometry,
     gsmini_pair,
 )
 
 from ..base import EpisodeRandomization, Task
-from ..expert import Action, ExpertWorld, Quat, Vec3
+from ..context import TaskContext
+from ..expert import Action, Quat, Vec3
 from ..motion import ee_for_tool_center
-from ..policy import Command, Policy, Sequence
+from ..policy import Policy
+from ..steps import Command, Sequence
 
 _HEAD_CAM_QUAT_XYZW = (0.310977, 0.562556, 0.670428, 0.370608)
 
@@ -40,11 +43,11 @@ _APPROACH_CLEARANCE = 0.010
 # Retract clear of the released USB so the success gate sees an open gripper.
 _EE_RETRACT_Z = 0.16
 
-# Success gates: xy 2 mm, z 3 mm, tilt ~15 deg, EE retracted.
+# Success gates: xy 2 mm, z 3 mm, tilt ~15 deg, the hand back over the slot at
+# its retract height.
 _SUCCESS_XY_TOLERANCE = 0.002
 _SUCCESS_Z_TOLERANCE = 0.003
 _SUCCESS_Z_AXIS_DOT = 0.965  # ~15 deg from vertical
-_SUCCESS_EE_Z = 0.145
 # P0 scene-pose DR: start/target slot x/y each uniform in +/-30 mm.  This
 # matches ViTaForge envs/insert_USB.py:33 (SLOT_XY_NOISE = (0.030, 0.030, 0)).
 _DR_SLOT_XY_HALF_M = 0.030
@@ -79,26 +82,6 @@ _START_SUPPORT_BOXES = (
     ),
 )
 
-
-def _grasp_target(
-    world: ExpertWorld,
-    quat: Quat,
-    grasp_x: float,
-    grasp_y: float,
-    grasp_z: float,
-    *,
-    clearance: float = 0.0,
-) -> Vec3:
-    """Commanded hand pose whose pad midpoint is at the grasp point.
-
-    The hand-to-pad offset is the asset's (``ToolGeometry.center_in_ee``), rotated
-    with the hand; nothing here is a per-gripper calibration.
-    """
-    return ee_for_tool_center(
-        (grasp_x, grasp_y, grasp_z), quat, world.arm.tool, clearance=clearance
-    )
-
-
 _MOVE_TOLERANCE_M = 1e-3
 # After the interpolated segment, hold the exact goal until it has been within
 # tolerance for five ticks (or a hard 60-tick cap, never raising).
@@ -124,6 +107,64 @@ _PHASE_MAX_STEP_M: dict[str, float] = {
     "RETRACT": 1e-3,
 }
 
+_PLATE = Actor(
+    "plate.usda",
+    "/World/plate",
+    pos=(0.5, 0.0, 0.0),
+    dynamic=False,
+    authority="physx",
+    name="plate",
+)
+_START_SLOT = Actor(
+    "insert_USB/slot_start.usd",
+    "/World/actors/start_slot",
+    pos=(0.4, 0.0, 0.002),
+    dynamic=False,
+    uipc_fixed_boxes=_START_SUPPORT_BOXES,
+    authority="physx",
+    name="start_slot",
+)
+_SLOT = Actor(
+    "insert_USB/slot_target.usd",
+    "/World/actors/slot",
+    pos=(0.52, 0.0, 0.002),
+    dynamic=False,
+    uipc_fixed_mesh="insert_USB/slot_target_tet.npz",
+    authority="physx",
+    name="slot",
+)
+# Keep the plug tip >1 mm above the fixed support floor: UIPC's init
+# sanity check rejects any initial overlap.  The expert reads the live
+# USB pose, so this is not a hard-coded grasp height.
+_USB = Actor(
+    "insert_USB/usb.usd",
+    "/World/actors/usb",
+    pos=(0.4, 0.0, 0.0085),
+    authority="uipc",
+    tactile_mesh="insert_USB/usb_tet.npz",
+    contact_object=True,
+    name="usb",
+)
+
+
+def _grasp_target(
+    tool: ToolGeometry,
+    quat: Quat,
+    grasp_x: float,
+    grasp_y: float,
+    grasp_z: float,
+    *,
+    clearance: float = 0.0,
+) -> Vec3:
+    """Commanded hand pose whose pad midpoint is at the grasp point.
+
+    The hand-to-pad offset is the asset's (``ToolGeometry.center_in_ee``), rotated
+    with the hand; nothing here is a per-gripper calibration.
+    """
+    return ee_for_tool_center(
+        (grasp_x, grasp_y, grasp_z), quat, tool, clearance=clearance
+    )
+
 
 def _lerp_pos(a: Vec3, b: Vec3, alpha: float) -> Vec3:
     return (
@@ -134,34 +175,34 @@ def _lerp_pos(a: Vec3, b: Vec3, alpha: float) -> Vec3:
 
 
 class _UsbPoints:
-    """The coordinates each phase samples off the world for the later ones."""
+    """The coordinates each phase samples off the episode for the later ones."""
 
     def __init__(self) -> None:
         self.grasp: Vec3 = (0.0, 0.0, 0.0)
         self.slot: Vec3 = (0.0, 0.0, 0.0)
         self.insert_xy: tuple[float, float] = (0.0, 0.0)
 
-    def pregrasp(self, world: ExpertWorld, cmd: Command) -> Vec3:
-        (ux, uy, uz), _ = world.object_pose("usb")
+    def pregrasp(self, ctx: TaskContext, cmd: Command) -> Vec3:
+        (ux, uy, uz), _ = ctx.pose(_USB)
         self.grasp = (ux, uy, uz + _GRASP_HEIGHT)
         gx, gy, gz = self.grasp
         return _grasp_target(
-            world, cmd.ee_quat, gx, gy, gz, clearance=_APPROACH_CLEARANCE
+            ctx.tool, cmd.ee_quat, gx, gy, gz, clearance=_APPROACH_CLEARANCE
         )
 
-    def descend(self, world: ExpertWorld, cmd: Command) -> Vec3:
+    def descend(self, ctx: TaskContext, cmd: Command) -> Vec3:
         gx, gy, gz = self.grasp
-        return _grasp_target(world, cmd.ee_quat, gx, gy, gz)
+        return _grasp_target(ctx.tool, cmd.ee_quat, gx, gy, gz)
 
-    def lift(self, world: ExpertWorld, cmd: Command) -> Vec3:
+    def lift(self, ctx: TaskContext, cmd: Command) -> Vec3:
         gx, gy, gz = self.grasp
-        return _grasp_target(world, cmd.ee_quat, gx, gy, gz + _LIFT_HEIGHT)
+        return _grasp_target(ctx.tool, cmd.ee_quat, gx, gy, gz + _LIFT_HEIGHT)
 
-    def carry(self, world: ExpertWorld, cmd: Command) -> Vec3:
-        (sx, sy, sz), _ = world.object_pose("slot")
+    def carry(self, ctx: TaskContext, cmd: Command) -> Vec3:
+        (sx, sy, sz), _ = ctx.pose(_SLOT)
         self.slot = (sx, sy, sz)
         return _grasp_target(
-            world,
+            ctx.tool,
             cmd.ee_quat,
             sx,
             sy,
@@ -169,27 +210,25 @@ class _UsbPoints:
             clearance=_APPROACH_CLEARANCE,
         )
 
-    def align(self, world: ExpertWorld, cmd: Command) -> Vec3:
+    def align(self, ctx: TaskContext, cmd: Command) -> Vec3:
         sx, sy, sz = self.slot
         return _grasp_target(
-            world, cmd.ee_quat, sx, sy, sz + _SLOT_HEIGHT + _GRASP_HEIGHT
+            ctx.tool, cmd.ee_quat, sx, sy, sz + _SLOT_HEIGHT + _GRASP_HEIGHT
         )
 
-    def correct(self, world: ExpertWorld, cmd: Command) -> Vec3:
+    def correct(self, ctx: TaskContext, cmd: Command) -> Vec3:
         # Null the measured USB-to-hand offset against the live opening.
-        (gx, gy, _), _ = world.object_pose("usb")
-        (ex, ey, ez), _ = world.arm.ee_pose()
+        (gx, gy, _), _ = ctx.pose(_USB)
+        (ex, ey, ez), _ = ctx.arm.ee_pose()
         self.insert_xy = (ex + (self.slot[0] - gx), ey + (self.slot[1] - gy))
         return (self.insert_xy[0], self.insert_xy[1], ez)
 
-    def insert(self, world: ExpertWorld, cmd: Command) -> Vec3:
-        insert_distance = world.object_pose("usb")[0][2] - (
-            self.slot[2] + _INSERT_Z
-        )
-        ee_z = world.arm.ee_pose()[0][2]
+    def insert(self, ctx: TaskContext, cmd: Command) -> Vec3:
+        insert_distance = ctx.pose(_USB)[0][2] - (self.slot[2] + _INSERT_Z)
+        ee_z = ctx.arm.ee_pose()[0][2]
         return (self.insert_xy[0], self.insert_xy[1], ee_z - insert_distance)
 
-    def retract(self, world: ExpertWorld, cmd: Command) -> Vec3:
+    def retract(self, ctx: TaskContext, cmd: Command) -> Vec3:
         return (self.insert_xy[0], self.insert_xy[1], _EE_RETRACT_Z)
 
 
@@ -205,7 +244,7 @@ class _UsbMove:
 
     def __init__(
         self,
-        target: Callable[[ExpertWorld, Command], Vec3],
+        target: Callable[[TaskContext, Command], Vec3],
         *,
         max_step: float,
     ) -> None:
@@ -219,14 +258,14 @@ class _UsbMove:
         self._settle = 0
         self._settle_ticks = 0
 
-    def step(self, world: ExpertWorld, cmd: Command) -> Action | None:
+    def step(self, ctx: TaskContext, cmd: Command) -> Action | None:
         if self.finished:
             raise RuntimeError("usb move already finished")
         goal = self._goal
         if goal is None:
-            goal = self.target(world, cmd)
+            goal = self.target(ctx, cmd)
             self._goal = goal
-            self._start = world.arm.ee_pose()[0]
+            self._start = ctx.arm.ee_pose()[0]
             distance = math.dist(self._start, goal)
             self._ticks = max(1, math.ceil(distance / self.max_step))
             self._tick = 1
@@ -242,7 +281,7 @@ class _UsbMove:
                 cmd.ee_quat,
                 cmd.gripper_qpos,
             )
-        (ex, ey, ez), _ = world.arm.ee_pose()
+        (ex, ey, ez), _ = ctx.arm.ee_pose()
         converged = math.dist((ex, ey, ez), goal) <= _MOVE_TOLERANCE_M
         self._settle = self._settle + 1 if converged else 0
         self._settle_ticks += 1
@@ -264,20 +303,20 @@ class _UsbGrip:
         self._prev = 0.0
         self._stall = 0
 
-    def qpos(self, world: ExpertWorld) -> float:
+    def qpos(self, ctx: TaskContext) -> float:
         """The gripper target this phase commands; read once, on its first tick."""
         raise NotImplementedError
 
-    def step(self, world: ExpertWorld, cmd: Command) -> Action | None:
+    def step(self, ctx: TaskContext, cmd: Command) -> Action | None:
         if self.finished:
             raise RuntimeError("usb grip already finished")
         target = self._qpos
         if target is None:
-            target = self.qpos(world)
+            target = self.qpos(ctx)
             self._qpos = target
-            self._prev = world.arm.gripper.joint_pos()
+            self._prev = ctx.arm.gripper.joint_pos()
             return Action(cmd.ee_pos, cmd.ee_quat, target)
-        qpos = world.arm.gripper.joint_pos()
+        qpos = ctx.arm.gripper.joint_pos()
         if abs(qpos - target) <= _GRIP_TOLERANCE:
             self.finished = True
             return None
@@ -292,17 +331,17 @@ class _UsbGrip:
 
 
 class _GripClose(_UsbGrip):
-    """Command the embodiment's fully closed gripper target."""
+    """Command the finger command at which the pads are closed."""
 
-    def qpos(self, world: ExpertWorld) -> float:
-        return world.arm.gripper.close_qpos
+    def qpos(self, ctx: TaskContext) -> float:
+        return ctx.tool.q_closed
 
 
 class _GripOpen(_UsbGrip):
     """Command the embodiment's fully open gripper target."""
 
-    def qpos(self, world: ExpertWorld) -> float:
-        return world.arm.gripper.open_qpos
+    def qpos(self, ctx: TaskContext) -> float:
+        return ctx.arm.gripper.open_qpos
 
 
 class _UsbPolicy(Policy):
@@ -313,7 +352,7 @@ class _UsbPolicy(Policy):
     with each move phase keeping its own per-tick Cartesian speed.
     """
 
-    def plan(self, world: ExpertWorld) -> Sequence:
+    def plan(self, ctx: TaskContext) -> Sequence:
         points = _UsbPoints()
         return Sequence(
             _UsbMove(points.pregrasp, max_step=_PHASE_MAX_STEP_M["PREGRASP"]),
@@ -330,7 +369,7 @@ class _UsbPolicy(Policy):
         )
 
 
-def _success(world: ExpertWorld) -> Iterator[bool]:
+def _success(ctx: TaskContext) -> Iterator[bool]:
     """Per-tick USB success generator.
 
     The collector creates this iterator once per episode and advances it after
@@ -339,8 +378,8 @@ def _success(world: ExpertWorld) -> Iterator[bool]:
     gate ever needs it (this gate does not).
     """
     while True:
-        (ux, uy, uz), usb_quat = world.object_pose("usb")
-        (sx, sy, sz), _ = world.object_pose("slot")
+        (ux, uy, uz), usb_quat = ctx.pose(_USB)
+        (sx, sy, sz), _ = ctx.pose(_SLOT)
         dx, dy, dz = ux - sx, uy - sy, uz - (sz + _INSERT_Z)
         x, y = usb_quat[0], usb_quat[1]
         # USB local +z (the plug/body axis) in world coordinates, XYZW quaternion.
@@ -350,7 +389,7 @@ def _success(world: ExpertWorld) -> Iterator[bool]:
             and abs(dy) < _SUCCESS_XY_TOLERANCE
             and abs(dz) < _SUCCESS_Z_TOLERANCE
             and axis_z_world > _SUCCESS_Z_AXIS_DOT
-            and world.arm.ee_pose()[0][2] > _SUCCESS_EE_Z
+            and ctx.retracted_above(_EE_RETRACT_Z)
         )
 
 
@@ -361,10 +400,9 @@ def _randomize(task: Task, seed: int) -> EpisodeRandomization:
     nominal actors, so this does not encode the legacy ``USB_INSERT_Z`` constant
     independently of the current asset layout.
     """
-    actors = {actor.prim_path: actor for actor in task.actors}
-    start = actors["/World/actors/start_slot"]
-    target = actors["/World/actors/slot"]
-    usb = actors["/World/actors/usb"]
+    start = _START_SLOT
+    target = _SLOT
+    usb = _USB
 
     rng = random.Random(seed)
     half = _DR_SLOT_XY_HALF_M
@@ -431,40 +469,10 @@ InsertUsb = Task(
         ),
     ),
     actors=(
-        Actor(
-            "plate.usda",
-            "/World/plate",
-            pos=(0.5, 0.0, 0.0),
-            dynamic=False,
-            authority="physx",
-        ),
-        Actor(
-            "insert_USB/slot_start.usd",
-            "/World/actors/start_slot",
-            pos=(0.4, 0.0, 0.002),
-            dynamic=False,
-            uipc_fixed_boxes=_START_SUPPORT_BOXES,
-            authority="physx",
-        ),
-        Actor(
-            "insert_USB/slot_target.usd",
-            "/World/actors/slot",
-            pos=(0.52, 0.0, 0.002),
-            dynamic=False,
-            uipc_fixed_mesh="insert_USB/slot_target_tet.npz",
-            authority="physx",
-        ),
-        # Keep the plug tip >1 mm above the fixed support floor: UIPC's init
-        # sanity check rejects any initial overlap.  The expert reads the live
-        # USB pose, so this is not a hard-coded grasp height.
-        Actor(
-            "insert_USB/usb.usd",
-            "/World/actors/usb",
-            pos=(0.4, 0.0, 0.0085),
-            authority="uipc",
-            tactile_mesh="insert_USB/usb_tet.npz",
-            contact_object=True,
-        ),
+        _PLATE,
+        _START_SLOT,
+        _SLOT,
+        _USB,
     ),
     instruction="insert the usb into the slot",
     success=_success,

@@ -13,7 +13,6 @@ a task cannot land tactile-dead by inheriting an implicit solver assignment.
 
 from __future__ import annotations
 
-import importlib
 import unittest
 from pathlib import Path
 from typing import Any, cast
@@ -53,16 +52,18 @@ INSERT_TARGETS = {
     "hexagon": "block_red_hexagonal_prism",
 }
 
-# task -> actor name -> (grasp width [m], overtravel [m], close command [m]).
+# task -> actor id -> (grasp width [m], overtravel [m], close command [m]).
 # The width is the grasped feature: the USD y extent where the pads close on the
 # block's +/-y faces, the 20 mm handle nub for pull_drawer (verified against the
 # tet hull in test_pull_drawer).  The command is the value an episode actually
-# sent.
+# sent.  The ids are the ``Actor.id`` of the grasped handles -- the same key the
+# expert closes through, so a task cannot pin one width here and close on
+# another.
 CLOSE: dict[str, dict[str, tuple[float, float, float]]] = {
     "insert_block": {
-        "block_blue_cube": (0.040000, 0.001, 0.0154362),
-        "block_blue_half_cylinder": (0.025000, 0.001, 0.0079362),
-        "block_red_hexagonal_prism": (0.031176, 0.001, 0.0110242),
+        "cube": (0.040000, 0.001, 0.0154362),
+        "half_cylinder": (0.025000, 0.001, 0.0079362),
+        "hexagon": (0.031176, 0.001, 0.0110242),
     },
     "pull_drawer": {"upper_drawer": (0.020000, 0.0015, 0.0049362)},
     "roughness_classification": {
@@ -104,32 +105,6 @@ HULLS: dict[
     ),
 }
 HULL_BBOX_TOL_M = 5e-4
-
-# Where each task keeps the grasp *width* it commands from.  The command itself
-# lives nowhere in the task: it comes from the asset's close law, which is what
-# the check below recomputes.
-WIDTH_CONST = {
-    "insert_block": (
-        "openvitac_tasks.tasks.insert_block",
-        "_BLOCK_WIDTH_BY_ACTOR",
-    ),
-    "pull_drawer": (
-        "openvitac_tasks.tasks.pull_drawer",
-        "_HANDLE_WIDTH",
-    ),
-    "roughness_classification": (
-        "openvitac_tasks.tasks.roughness_classification",
-        "_BLOCK_WIDTH_BY_NAME",
-    ),
-    "roughness_guided_regrasp": (
-        "openvitac_tasks.tasks.roughness_guided_regrasp",
-        "_BLOCK_WIDTH_BY_NAME",
-    ),
-    "weight_classification": (
-        "openvitac_tasks.tasks.weight_classification",
-        "_BLOCK_WIDTH",
-    ),
-}
 
 _cache: dict[str, Any] = {}
 
@@ -388,60 +363,38 @@ class TactileCoverageTests(unittest.TestCase):
 
     def _check_close(self, task: Any, canon: str) -> None:
         table = CLOSE[canon]
-        module_name, attr = WIDTH_CONST[canon]
-        module = importlib.import_module(module_name)
-        widths = getattr(module, attr)
         tool = gsmini_tool()
-        if isinstance(widths, dict):
-            self.assertEqual(
-                set(widths), set(table), f"{task.name}: close-law actors drifted"
-            )
-            for actor, (width, overtravel, q_) in table.items():
-                self.assertAlmostEqual(
-                    widths[actor],
-                    width,
-                    places=9,
-                    msg=f"{task.name}:{actor}: grasp width drifted",
-                )
-                self.assertAlmostEqual(
-                    pad_close_q(tool, widths[actor], overtravel),
-                    pad_close_q(tool, width, overtravel),
-                    places=12,
-                    msg=f"{task.name}:{actor}: close law is not width-derived",
-                )
-                # The recorded command must be what the asset's law produces.
-                self.assertAlmostEqual(
-                    pad_close_q(tool, width, overtravel),
-                    q_,
-                    places=7,
-                    msg=f"{task.name}:{actor}: commanded close q drifted "
-                    "from the recorded value",
-                )
-        else:
-            # A single module constant may cover several actors that share
-            # one grasp width (both weight blocks use the same 15 mm usd).
-            commands = {q for _width, _overtravel, q in table.values()}
-            self.assertEqual(
-                len(commands),
-                1,
-                f"{task.name}: one constant cannot cover different widths",
-            )
-            width, overtravel, q_ = next(iter(table.values()))
-            self.assertAlmostEqual(widths, width, places=9)
+        # The width lives on the grasped handle, so the actor set that declares
+        # one is exactly the set this task may close on.
+        grasped = {actor.id: actor for actor in task.actors if actor.span_m is not None}
+        self.assertEqual(
+            set(grasped), set(table), f"{task.name}: grasped actors drifted"
+        )
+        for actor_id, (width, overtravel, q_) in table.items():
+            actor = grasped[actor_id]
             self.assertAlmostEqual(
-                pad_close_q(tool, widths, overtravel),
-                commands.pop(),
+                cast(float, actor.span_m),
+                width,
+                places=9,
+                msg=f"{task.name}:{actor_id}: grasp width drifted",
+            )
+            self.assertAlmostEqual(
+                pad_close_q(tool, cast(float, actor.span_m), overtravel),
+                pad_close_q(tool, width, overtravel),
+                places=12,
+                msg=f"{task.name}:{actor_id}: close law is not width-derived",
+            )
+            # The recorded command must be what the asset's law produces.
+            self.assertAlmostEqual(
+                pad_close_q(tool, cast(float, actor.span_m), overtravel),
+                q_,
                 places=7,
-                msg=f"{task.name}: commanded close q drifted",
+                msg=f"{task.name}:{actor_id}: commanded close q drifted "
+                "from the recorded value",
             )
         axis = CLOSE_EXTENT_AXIS[canon]
-        for actor_name, (width, overtravel, q) in table.items():
-            prim = f"/World/actors/{actor_name}"
-            actor = next(
-                (a for a in task.actors if a.prim_path == prim), None
-            )
-            self.assertIsNotNone(actor, f"{task.name}: no actor {prim}")
-            assert actor is not None
+        for actor_id, (width, overtravel, q) in table.items():
+            actor = grasped[actor_id]
             if axis is not None:
                 points, _faces = _usd_triangles(actor.usd)
                 extent = float(points[:, axis].max() - points[:, axis].min())
@@ -449,14 +402,14 @@ class TactileCoverageTests(unittest.TestCase):
                     extent,
                     width,
                     delta=1e-5,
-                    msg=f"{task.name}:{actor_name}: grasp width {width} is "
+                    msg=f"{task.name}:{actor_id}: grasp width {width} is "
                     "not the usd extent",
                 )
             self.assertAlmostEqual(
                 pad_close_q(gsmini_tool(), width, overtravel),
                 q,
                 places=7,
-                msg=f"{task.name}:{actor_name}: close q is not width-derived",
+                msg=f"{task.name}:{actor_id}: close q is not width-derived",
             )
 
     @staticmethod

@@ -8,45 +8,50 @@ import math
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from _tool import gsmini_tool
 
 from openvitac_spec import GripperCapability
-from openvitac_tasks import Action
+from openvitac_tasks import Action, TaskContext, context_for
 from openvitac_tasks.motion import (
     hand_for_pad_midpoint,
     pad_close_q,
     pad_midpoint,
 )
 from openvitac_tasks.tasks.insert_block import (
-    _BLOCK_WIDTH_BY_ACTOR,
     _BLOCK_XY_NOISE,
-    _BOX_SIZE,
+    _BOX,
+    _CUBE,
     _GRASP_HEIGHT,
-    _INSERT_DEPTH,
+    _HALF_CYLINDER,
+    _HEXAGON,
     _RELEASE_RETRACT,
+    _SETTLE_DISP_M,
     _SETTLE_STEPS,
+    _TOP_PLATE_LOWER_Z,
+    _TOP_PLATE_UPPER_Z,
     InsertBlock,
     _BlockPolicy,
 )
 
 _TOOL = gsmini_tool()
 _CLOSE_Q_BY_BLOCK = {
-    actor: pad_close_q(_TOOL, width) for actor, width in _BLOCK_WIDTH_BY_ACTOR.items()
+    actor: pad_close_q(_TOOL, cast(float, actor.span_m))
+    for actor in (_CUBE, _HALF_CYLINDER, _HEXAGON)
 }
 
-_BOX = (0.48, -0.12, 0.0026)
+_BOX_POS = (0.48, -0.12, 0.0026)
 _ACTOR = {
-    "cube": "block_blue_cube",
-    "half_cylinder": "block_blue_half_cylinder",
-    "hexagon": "block_red_hexagonal_prism",
+    "cube": _CUBE,
+    "half_cylinder": _HALF_CYLINDER,
+    "hexagon": _HEXAGON,
 }
-_BLOCKS = {
-    "block_blue_cube": ((0.45, 0.15, 0.004), (0.0, 0.0, 0.0, 1.0)),
-    "block_blue_half_cylinder": ((0.37, 0.08, 0.004), (0.0, 0.0, 0.0, 1.0)),
-    "block_red_hexagonal_prism": ((0.36, 0.24, 0.004), (0.0, 0.0, 0.0, 1.0)),
+_POSES = {
+    actor.prim_path: (actor.pos, actor.rot)
+    for actor in (_CUBE, _HALF_CYLINDER, _HEXAGON)
 }
+_POSES[_BOX.prim_path] = (_BOX_POS, (0.0, 0.0, 0.0, 1.0))
 _HOLES = {
     "cube": (-0.035, 0.03),
     "half_cylinder": (0.034, -0.018117),
@@ -81,13 +86,13 @@ class _Gripper:
                 if world.holding is not None:
                     x, y, _ = world.poses[world.holding][0]
                     world.poses[world.holding] = (
-                        (x, y, _BOX[2] + 0.006),
+                        (x, y, _BOX_POS[2] + 0.006),
                         (0.0, 0.0, 0.0, 1.0),
                     )
                 world.holding = None
         elif qpos != self._qpos:
             world.events.append(("close", qpos))
-            world.holding = world.actor
+            world.holding = world.block.prim_path
         self._qpos = qpos
 
     def joint_pos(self) -> float:
@@ -147,9 +152,8 @@ class _World:
 
     def __init__(self, target: str) -> None:
         self.target = target
-        self.actor = _ACTOR.get(target, "block_blue_cube")
-        self.poses = {name: pose for name, pose in _BLOCKS.items()}
-        self.poses["box_with_holes_yellow"] = (_BOX, (0.0, 0.0, 0.0, 1.0))
+        self.block = _ACTOR.get(target, _CUBE)
+        self.poses = {prim_path: pose for prim_path, pose in _POSES.items()}
         self.ee = (0.30, 0.0, 0.30)
         self.quat = (0.0, 0.0, 0.0, 1.0)
         self.holding: str | None = None
@@ -183,9 +187,14 @@ class _World:
 
 def _policy() -> _BlockPolicy:
     """The task's registered expert, as its concrete policy type."""
-    policy = InsertBlock.expert()
+    policy = InsertBlock.expert(InsertBlock)
     assert isinstance(policy, _BlockPolicy)
     return policy
+
+
+def _ctx(world: _World) -> TaskContext:
+    """The per-episode context the collector builds for this fake world."""
+    return context_for(cast(Any, world), InsertBlock)
 
 
 def _run(world: _World) -> tuple[_BlockPolicy, list[str]]:
@@ -206,7 +215,7 @@ def _run(world: _World) -> tuple[_BlockPolicy, list[str]]:
 def _run_until_success(world: _World) -> tuple[_BlockPolicy, bool]:
     """Drive the policy like the collector; return it at the first-true tick."""
     policy = _policy()
-    verdicts = InsertBlock.success(world)
+    verdicts = InsertBlock.success(_ctx(world))
     while True:
         action = policy.step(world)
         if action is None:
@@ -224,10 +233,6 @@ def _fires(verdicts: Iterator[bool], ticks: int = _SETTLE_STEPS) -> bool:
 class InsertBlockTests(unittest.TestCase):
     def test_randomizer_samples_all_targets_and_keeps_blocks_on_table(self) -> None:
         seen: set[str] = set()
-        base = {
-            actor.prim_path.rsplit("/", 1)[-1]: actor
-            for actor in InsertBlock.actors
-        }
         for seed in range(10):
             randomization = InsertBlock.setup(seed)
             target = randomization.metadata["target_block"]
@@ -241,27 +246,27 @@ class InsertBlockTests(unittest.TestCase):
             self.assertNotIn(
                 "/World/actors/box_with_holes_yellow", randomization.actor_poses
             )
-            for block in _BLOCKS:
-                pose = randomization.actor_poses[f"/World/actors/{block}"]
-                self.assertAlmostEqual(pose.position[2], _BLOCKS[block][0][2])
+            for block in _ACTOR.values():
+                pose = randomization.actor_poses[block.prim_path]
+                self.assertAlmostEqual(pose.position[2], block.pos[2])
                 self.assertLessEqual(
-                    abs(pose.position[0] - base[block].pos[0]), _BLOCK_XY_NOISE
+                    abs(pose.position[0] - block.pos[0]), _BLOCK_XY_NOISE
                 )
                 self.assertLessEqual(
-                    abs(pose.position[1] - base[block].pos[1]), _BLOCK_XY_NOISE
+                    abs(pose.position[1] - block.pos[1]), _BLOCK_XY_NOISE
                 )
         self.assertEqual(seen, set(_ACTOR))
 
     def test_close_position_per_shape(self) -> None:
         # 1 mm gel overtravel per side; measured pad-face gap 7.1276 mm at q=0.
         self.assertAlmostEqual(
-            _CLOSE_Q_BY_BLOCK["block_blue_cube"], 0.0154362, places=7
+            _CLOSE_Q_BY_BLOCK[_CUBE], 0.0154362, places=7
         )
         self.assertAlmostEqual(
-            _CLOSE_Q_BY_BLOCK["block_blue_half_cylinder"], 0.0079362, places=7
+            _CLOSE_Q_BY_BLOCK[_HALF_CYLINDER], 0.0079362, places=7
         )
         self.assertAlmostEqual(
-            _CLOSE_Q_BY_BLOCK["block_red_hexagonal_prism"], 0.0110242, places=7
+            _CLOSE_Q_BY_BLOCK[_HEXAGON], 0.0110242, places=7
         )
         for target, actor in _ACTOR.items():
             world = _World(target)
@@ -273,61 +278,107 @@ class InsertBlockTests(unittest.TestCase):
                 float(close_q), _CLOSE_Q_BY_BLOCK[actor], places=12
             )
 
-    def test_success_requires_cavity_in_box_frame(self) -> None:
-        retract_z = (
-            _BOX[2]
-            + _BOX_SIZE
-            + _TOOL.center_in_ee[2]
-            + _RELEASE_RETRACT
-            - _INSERT_DEPTH
-        )
+    def test_success_requires_target_hole_passage_and_rest(self) -> None:
+        def set_local(
+            world: _World, actor: Any, xyz: tuple[float, float, float]
+        ) -> None:
+            world.poses[actor.prim_path] = (
+                (_BOX_POS[0] + xyz[0], _BOX_POS[1] + xyz[1], _BOX_POS[2] + xyz[2]),
+                (0.0, 0.0, 0.0, 1.0),
+            )
+
         for target, actor in _ACTOR.items():
+            hx, hy = _HOLES[target]
+
+            # Valid path: above target hole -> below lid -> settled on floor.
+            # Hand stays arbitrary and gripper stays closed: world state only.
             world = _World(target)
-            world.poses[actor] = (
-                (_BOX[0], _BOX[1], _BOX[2] + 0.006),
-                (0.0, 0.0, 0.0, 1.0),
-            )
-            world.ee = (_BOX[0], _BOX[1], retract_z)
-            world.arm.gripper.set_target(world.arm.gripper.open_qpos)
-            self.assertTrue(_fires(InsertBlock.success(world)))
+            verdicts = InsertBlock.success(_ctx(world))
+            set_local(world, actor, (hx, hy, _TOP_PLATE_UPPER_Z + 0.002))
+            self.assertFalse(next(verdicts))
+            set_local(world, actor, (hx, hy, _TOP_PLATE_LOWER_Z - 0.002))
+            self.assertFalse(next(verdicts))
+            set_local(world, actor, (hx + 0.015, hy, 0.006))
+            for _ in range(_SETTLE_STEPS - 1):
+                self.assertFalse(next(verdicts))
+            self.assertTrue(next(verdicts))
 
-            # Missed the box and rests on the table beside it.
-            world.poses[actor] = (
-                (_BOX[0] + 0.10, _BOX[1], _BOX[2]),
-                (0.0, 0.0, 0.0, 1.0),
-            )
-            self.assertFalse(_fires(InsertBlock.success(world)))
+            # Sitting directly on the box floor without passing through the hole.
+            world = _World(target)
+            set_local(world, actor, (hx, hy, 0.006))
+            self.assertFalse(_fires(InsertBlock.success(_ctx(world))))
 
-            # Still sitting on the box top.
-            world.poses[actor] = (
-                (_BOX[0], _BOX[1], _BOX[2] + 0.15),
-                (0.0, 0.0, 0.0, 1.0),
+            # Resting on top of the lid above the target hole.
+            world = _World(target)
+            set_local(world, actor, (hx, hy, _TOP_PLATE_UPPER_Z))
+            self.assertFalse(_fires(InsertBlock.success(_ctx(world))))
+
+            # Jammed partway in the target hole (above cavity ceiling).
+            world = _World(target)
+            verdicts = InsertBlock.success(_ctx(world))
+            set_local(world, actor, (hx, hy, _TOP_PLATE_UPPER_Z + 0.005))
+            next(verdicts)
+            set_local(world, actor, (hx, hy, 0.120))
+            self.assertFalse(_fires(verdicts))
+
+            # Entered through a different hole.
+            other_hx, other_hy = next(
+                xy for name, xy in _HOLES.items() if name != target
             )
-            self.assertFalse(_fires(InsertBlock.success(world)))
+            world = _World(target)
+            verdicts = InsertBlock.success(_ctx(world))
+            set_local(world, actor, (hx, hy, _TOP_PLATE_UPPER_Z + 0.010))
+            next(verdicts)
+            set_local(world, actor, (other_hx, other_hy, _TOP_PLATE_UPPER_Z + 0.010))
+            next(verdicts)
+            set_local(world, actor, (other_hx, other_hy, _TOP_PLATE_LOWER_Z - 0.002))
+            next(verdicts)
+            set_local(world, actor, (other_hx, other_hy, 0.006))
+            self.assertFalse(_fires(verdicts))
+
+            # Still bouncing in the cavity: exceeds settle displacement each tick.
+            world = _World(target)
+            verdicts = InsertBlock.success(_ctx(world))
+            set_local(world, actor, (hx, hy, _TOP_PLATE_UPPER_Z + 0.002))
+            next(verdicts)
+            set_local(world, actor, (hx, hy, _TOP_PLATE_LOWER_Z - 0.002))
+            next(verdicts)
+            for i in range(_SETTLE_STEPS * 2 + 1):
+                bounce = 0.005 if i % 2 == 0 else 0.0
+                set_local(world, actor, (hx, hy, 0.006 + bounce))
+                self.assertFalse(next(verdicts))
+            # Once settled with sub-threshold micro-jitter, succeeds after window.
+            for i in range(_SETTLE_STEPS - 1):
+                jitter = (_SETTLE_DISP_M * 0.1) * (i % 2)
+                set_local(world, actor, (hx + jitter, hy, 0.006))
+                self.assertFalse(next(verdicts))
+            set_local(world, actor, (hx, hy, 0.006))
+            self.assertTrue(next(verdicts))
 
     def test_success_uses_rotated_box_frame(self) -> None:
         world = _World("cube")
         # 90 deg about z: box-local (x, y) maps to world (-y, x).
-        world.poses["box_with_holes_yellow"] = (
-            _BOX,
+        world.poses[_BOX.prim_path] = (
+            _BOX_POS,
             (0.0, 0.0, 0.7071067811865476, 0.7071067811865476),
         )
-        local = (0.02, 0.01, 0.006)
-        world.poses["block_blue_cube"] = (
-            (_BOX[0] - local[1], _BOX[1] + local[0], _BOX[2] + local[2]),
-            (0.0, 0.0, 0.0, 1.0),
-        )
-        world.ee = (
-            _BOX[0] - local[1],
-            _BOX[1] + local[0],
-            _BOX[2]
-            + _BOX_SIZE
-            + _TOOL.center_in_ee[2]
-            + _RELEASE_RETRACT
-            - _INSERT_DEPTH,
-        )
-        world.arm.gripper.set_target(world.arm.gripper.open_qpos)
-        self.assertTrue(_fires(InsertBlock.success(world)))
+        verdicts = InsertBlock.success(_ctx(world))
+        hx, hy = _HOLES["cube"]
+        for local in (
+            (hx, hy, _TOP_PLATE_UPPER_Z + 0.005),
+            (hx, hy, _TOP_PLATE_LOWER_Z - 0.002),
+            (0.02, 0.01, 0.006),
+        ):
+            world.poses[_CUBE.prim_path] = (
+                (
+                    _BOX_POS[0] - local[1],
+                    _BOX_POS[1] + local[0],
+                    _BOX_POS[2] + local[2],
+                ),
+                (0.0, 0.0, 0.0, 1.0),
+            )
+            self.assertFalse(next(verdicts))
+        self.assertTrue(_fires(verdicts, ticks=_SETTLE_STEPS - 1))
 
     def test_expert_inserts_each_target_into_its_hole(self) -> None:
         for target, actor in _ACTOR.items():
@@ -342,35 +393,39 @@ class InsertBlockTests(unittest.TestCase):
             )
             self.assertLess(close, open_)
             self.assertLess(phases.index("CloseTo"), phases.index("OpenGripper"))
-            # Every step ran to the end, so the episode closed in SETTLE.
             assert policy.steps is not None
             self.assertEqual(policy.steps.index, len(policy.steps))
-            bx, by, bz = world.poses[actor][0]
-            self.assertAlmostEqual(bx, _BOX[0] + _HOLES[target][0], places=6)
-            self.assertAlmostEqual(by, _BOX[1] + _HOLES[target][1], places=6)
-            self.assertAlmostEqual(bz, _BOX[2] + 0.006, places=6)
-            self.assertTrue(_fires(InsertBlock.success(world)))
+            bx, by, bz = world.poses[actor.prim_path][0]
+            self.assertAlmostEqual(bx, _BOX_POS[0] + _HOLES[target][0], places=6)
+            self.assertAlmostEqual(by, _BOX_POS[1] + _HOLES[target][1], places=6)
+            self.assertAlmostEqual(bz, _BOX_POS[2] + 0.006, places=6)
+
+            # RETRACT moves strictly vertically after OPEN.
+            moves_after_open = [
+                event[1] for event in world.events[open_ + 1 :] if event[0] == "move"
+            ]
+            start_xy = moves_after_open[0][:2]
+            for pos in moves_after_open:
+                self.assertAlmostEqual(pos[0], start_xy[0], places=9)
+                self.assertAlmostEqual(pos[1], start_xy[1], places=9)
+            self.assertAlmostEqual(
+                moves_after_open[-1][2] - moves_after_open[0][2],
+                _RELEASE_RETRACT,
+                places=6,
+            )
 
     def test_unknown_target_fails_loud(self) -> None:
         world = _World("banana")
         with self.assertRaises(ValueError):
             _run(world)
         with self.assertRaises(ValueError):
-            next(InsertBlock.success(world))
+            next(InsertBlock.success(_ctx(world)))
 
-    def test_first_true_is_after_release_retract_and_settle(self) -> None:
-        world = _World("cube")
-        policy, released = _run_until_success(world)
-        assert policy.steps is not None
-        # The settle move is the last step, so the first true verdict lands in it
-        # and not during the retract before it.
-        self.assertEqual(policy.steps.index, len(policy.steps) - 1)
-        self.assertTrue(released)
-        box_top = world.poses["box_with_holes_yellow"][0][2] + _BOX_SIZE
-        self.assertGreaterEqual(
-            world.ee[2],
-            box_top + _TOOL.center_in_ee[2] + _RELEASE_RETRACT - _INSERT_DEPTH,
-        )
+    def test_expert_triggers_success_for_all_targets(self) -> None:
+        for target in _ACTOR:
+            world = _World(target)
+            _policy_out, released = _run_until_success(world)
+            self.assertTrue(released)
 
     def test_expert_respects_step_budget(self) -> None:
         world = _World("half_cylinder")
@@ -416,9 +471,7 @@ class InsertBlockWidthTests(unittest.TestCase):
         assets = Path(__file__).resolve().parents[3] / "assets"
         for shape, actor in _ACTOR.items():
             with self.subTest(shape=shape):
-                stage = Usd.Stage.Open(
-                    str(assets / "insert_block" / f"{actor}.usd")
-                )
+                stage = Usd.Stage.Open(str(assets / actor.usd))
                 mesh = next(
                     p for p in stage.Traverse() if p.IsA(UsdGeom.Mesh)
                 )
@@ -447,14 +500,14 @@ class InsertBlockWidthTests(unittest.TestCase):
                     width = float(np.ptp(section[:, 1]))
                     self.assertAlmostEqual(
                         width,
-                        _BLOCK_WIDTH_BY_ACTOR[actor],
+                        cast(float, actor.span_m),
                         delta=1e-5,
                         msg=f"{shape}: width at z={z} differs from the "
                         "pinned value",
                     )
                 self.assertAlmostEqual(
                     _CLOSE_Q_BY_BLOCK[actor],
-                    pad_close_q(_TOOL, _BLOCK_WIDTH_BY_ACTOR[actor]),
+                    pad_close_q(_TOOL, cast(float, actor.span_m)),
                     places=12,
                 )
 
@@ -475,7 +528,7 @@ class InsertBlockGraspPlaneTests(unittest.TestCase):
         half = math.radians(171.4) / 2.0
         quat = (0.0, math.sin(half), 0.0, math.cos(half))
         for shape, actor in _ACTOR.items():
-            bx, by, bz = _BLOCKS[actor][0]
+            bx, by, bz = actor.pos
             pad_mid = (bx, by, bz + _GRASP_HEIGHT)
             hand = hand_for_pad_midpoint(pad_mid, quat, _TOOL)
             got = pad_midpoint(hand, quat, _TOOL)

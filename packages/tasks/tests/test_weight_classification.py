@@ -4,21 +4,21 @@ from __future__ import annotations
 
 import logging
 import unittest
-from typing import Any
+from typing import Any, cast
 
 from _tool import gsmini_tool
 
 from openvitac_spec import GripperCapability
-from openvitac_tasks import Action
+from openvitac_tasks import Action, TaskContext, context_for
 from openvitac_tasks.motion import pad_close_q, tool_center
-from openvitac_tasks.policy import MoveToolTo
+from openvitac_tasks.steps import MoveToolTo
 from openvitac_tasks.tasks.weight_classification import (
     _APPROACH_CLEARANCE,
     _BLOCK_STANDBY_BY_LABEL,
     _BLOCK_START_POS,
-    _BLOCK_WIDTH,
     _DENSITY_BY_LABEL,
     _GRASP_HEIGHT,
+    _LIGHT_BLOCK,
     _SUCCESS_Z_TOLERANCE,
     _TARGET_BLOCK_Z,
     WeightClassification,
@@ -139,19 +139,27 @@ class _World:
     def object_pose(
         self, prim_name: str
     ) -> tuple[tuple[float, float, float], tuple[float, float, float, float]]:
+        # An Actor handle always sends the full prim path; the leaf form stays
+        # accepted because sim.Scene accepts it too.
+        leaf = prim_name.rsplit("/", 1)[-1]
         for label, block in _BLOCKS.items():
-            if prim_name == block:
+            if leaf == block:
                 return self.blocks[label], (0.0, 0.0, 0.0, 1.0)
-        if prim_name in _PLATES:
-            return _PLATES[prim_name], (0.0, 0.0, 0.0, 1.0)
+        if leaf in _PLATES:
+            return _PLATES[leaf], (0.0, 0.0, 0.0, 1.0)
         raise KeyError(prim_name)
 
 
 def _policy() -> _WeightPolicy:
     """The task's registered expert, as its concrete policy type."""
-    policy = WeightClassification.expert()
+    policy = WeightClassification.expert(WeightClassification)
     assert isinstance(policy, _WeightPolicy)
     return policy
+
+
+def _ctx(world: _World) -> TaskContext:
+    """The per-episode context the collector builds for this fake world."""
+    return context_for(cast(Any, world), WeightClassification)
 
 
 def _run(world: _World) -> tuple[_WeightPolicy, list[str]]:
@@ -172,7 +180,7 @@ def _run(world: _World) -> tuple[_WeightPolicy, list[str]]:
 def _run_until_success(world: _World) -> tuple[_WeightPolicy, float]:
     """Drive the policy like the collector; return it at the first-true tick."""
     policy = _policy()
-    verdicts = WeightClassification.success(world)
+    verdicts = WeightClassification.success(_ctx(world))
     while True:
         action = policy.step(world)
         if action is None:
@@ -234,7 +242,7 @@ class WeightClassificationTests(unittest.TestCase):
     def test_close_position_per_block(self) -> None:
         # 15.00 mm block -> 2.936 mm (1 mm gel overtravel; measured pad-face
         # gap 7.1276 mm at q=0), and the expert commands exactly that.
-        want = pad_close_q(_TOOL, _BLOCK_WIDTH)
+        want = pad_close_q(_TOOL, cast(float, _LIGHT_BLOCK.span_m))
         self.assertAlmostEqual(want, 0.0029362, places=7)
         world = _World("heavy")
         _run(world)
@@ -256,10 +264,10 @@ class WeightClassificationTests(unittest.TestCase):
                 + _TOOL.center_in_ee[2]
                 + _APPROACH_CLEARANCE,
             )
-            self.assertTrue(next(WeightClassification.success(world)))
+            self.assertTrue(next(WeightClassification.success(_ctx(world))))
 
             world.blocks[label] = (target[0] + 0.05, target[1], target[2] + 0.01)
-            self.assertFalse(next(WeightClassification.success(world)))
+            self.assertFalse(next(WeightClassification.success(_ctx(world))))
 
     def test_first_true_is_after_open_and_retract(self) -> None:
         target = _PLATES[_TARGETS["light"]]
@@ -312,7 +320,7 @@ class WeightClassificationTests(unittest.TestCase):
             )
             other = "heavy" if label == "light" else "light"
             self.assertEqual(world.blocks[other], _BLOCK_STANDBY_BY_LABEL[other])
-            self.assertTrue(next(WeightClassification.success(world)))
+            self.assertTrue(next(WeightClassification.success(_ctx(world))))
 
 
 if __name__ == "__main__":

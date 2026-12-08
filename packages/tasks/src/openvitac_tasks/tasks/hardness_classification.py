@@ -19,6 +19,7 @@ from openvitac_spec import (
 )
 
 from ..base import Task
+from ..context import TaskContext
 from ..expert import Action, ExpertWorld
 
 _HEAD_CAM_QUAT_XYZW = (0.5, 0.5, 0.5, 0.5)  # 2.x camera offset was WXYZ
@@ -27,11 +28,14 @@ _HEAD_CAM_QUAT_XYZW = (0.5, 0.5, 0.5, 0.5)  # 2.x camera offset was WXYZ
 class _TodoExpert:
     """Explicit stub: the scripted policy for this task is not yet written."""
 
+    def __init__(self, task: Task) -> None:
+        self.task = task
+
     def step(self, world: ExpertWorld) -> Action | None:
         raise NotImplementedError("expert not yet written for hardness_classification")
 
 
-def _todo_success(world: ExpertWorld) -> Iterator[bool]:
+def _todo_success(ctx: TaskContext) -> Iterator[bool]:
     """Explicit stub: the success check for this task is not yet written."""
     raise NotImplementedError(
         "success check not yet written for hardness_classification"

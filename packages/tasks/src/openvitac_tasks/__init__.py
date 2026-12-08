@@ -8,6 +8,11 @@ from .base import (
     EpisodeRandomization,
     Task,
 )
+from .context import (
+    SETTLE_TICKS,
+    TaskContext,
+    context_for,
+)
 from .expert import (
     Action,
     ExpertPolicy,
@@ -31,6 +36,7 @@ from .tasks import (
 )
 
 __all__ = [
+    "SETTLE_TICKS",
     "TASKS",
     "Action",
     "EpisodeRandomization",
@@ -47,8 +53,10 @@ __all__ = [
     "RoughnessGuidedRegrasp",
     "SuccessFn",
     "Task",
+    "TaskContext",
     "TaskLogger",
     "TaskName",
     "Vec3",
     "WeightClassification",
+    "context_for",
 ]

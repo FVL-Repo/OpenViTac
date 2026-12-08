@@ -22,6 +22,7 @@ from openvitac_spec import (
 )
 
 from ..base import Task
+from ..context import TaskContext
 from ..expert import Action, ExpertWorld
 
 _HEAD_CAM_QUAT_XYZW = (0.310977, 0.562556, 0.670428, 0.370608)
@@ -46,11 +47,14 @@ _GEAR_JOINT_DAMPING = 0.01  # quells free-spin jitter without resisting the turn
 class _TodoExpert:
     """Explicit stub: the scripted policy for this task is not yet written."""
 
+    def __init__(self, task: Task) -> None:
+        self.task = task
+
     def step(self, world: ExpertWorld) -> Action | None:
         raise NotImplementedError("expert not yet written for gear_assembly")
 
 
-def _todo_success(world: ExpertWorld) -> Iterator[bool]:
+def _todo_success(ctx: TaskContext) -> Iterator[bool]:
     """Explicit stub: the success check for this task is not yet written."""
     raise NotImplementedError("success check not yet written for gear_assembly")
     yield False

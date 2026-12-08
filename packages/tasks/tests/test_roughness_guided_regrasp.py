@@ -4,28 +4,30 @@ from __future__ import annotations
 
 import logging
 import unittest
-from typing import Any
+from typing import Any, cast
 
 from _tool import gsmini_tool
 
 from openvitac_spec import GripperCapability
-from openvitac_tasks import Action
+from openvitac_tasks import Action, TaskContext, context_for
 from openvitac_tasks.motion import pad_close_q, tool_center
-from openvitac_tasks.policy import MoveToolTo
+from openvitac_tasks.steps import MoveToolTo
 from openvitac_tasks.tasks.roughness_guided_regrasp import (
     _APPROACH_CLEARANCE,
-    _BLOCK_WIDTH_BY_NAME,
     _GRASP_HEIGHT,
-    _ROUGH_PLATE,
+    _ROUGH_BLOCK,
+    _SMOOTH_BLOCK,
     _SUCCESS_Z_TOLERANCE,
     _TARGET_BLOCK_Z,
+    _YELLOW_PLATE,
     RoughnessGuidedRegrasp,
     _RegraspPolicy,
 )
 
 _TOOL = gsmini_tool()
 _CLOSE_Q_BY_BLOCK = {
-    block: pad_close_q(_TOOL, width) for block, width in _BLOCK_WIDTH_BY_NAME.items()
+    actor.id: pad_close_q(_TOOL, cast(float, actor.span_m))
+    for actor in (_SMOOTH_BLOCK, _ROUGH_BLOCK)
 }
 
 _LEFT = (0.40, 0.12, 0.004)
@@ -139,13 +141,16 @@ class _World:
     def object_pose(
         self, prim_name: str
     ) -> tuple[tuple[float, float, float], tuple[float, float, float, float]]:
-        if prim_name == "smooth_block":
+        # An Actor handle always sends the full prim path; the leaf form stays
+        # accepted because sim.Scene accepts it too.
+        leaf = prim_name.rsplit("/", 1)[-1]
+        if leaf == "smooth_block":
             return self.blocks["smooth"], (0.0, 0.0, 0.0, 1.0)
-        if prim_name == "rough_block":
+        if leaf == "rough_block":
             return self.blocks["rough"], (0.0, 0.0, 0.0, 1.0)
-        if prim_name == "yellow_plate":
+        if leaf == "yellow_plate":
             return _YELLOW, (0.0, 0.0, 0.0, 1.0)
-        if prim_name == "blue_plate":
+        if leaf == "blue_plate":
             return _BLUE, (0.0, 0.0, 0.0, 1.0)
         raise KeyError(prim_name)
 
@@ -165,9 +170,14 @@ def _world(seed: int) -> tuple[dict[str, str], _World]:
 
 def _policy() -> _RegraspPolicy:
     """The task's registered expert, as its concrete policy type."""
-    policy = RoughnessGuidedRegrasp.expert()
+    policy = RoughnessGuidedRegrasp.expert(RoughnessGuidedRegrasp)
     assert isinstance(policy, _RegraspPolicy)
     return policy
+
+
+def _ctx(world: _World) -> TaskContext:
+    """The per-episode context the collector builds for this fake world."""
+    return context_for(cast(Any, world), RoughnessGuidedRegrasp)
 
 
 def _run(world: _World) -> _RegraspPolicy:
@@ -183,7 +193,7 @@ def _run(world: _World) -> _RegraspPolicy:
 def _run_until_success(world: _World) -> tuple[_RegraspPolicy, float]:
     """Drive the policy like the collector; return it at the first-true tick."""
     policy = _policy()
-    verdicts = RoughnessGuidedRegrasp.success(world)
+    verdicts = RoughnessGuidedRegrasp.success(_ctx(world))
     while True:
         action = policy.step(world)
         if action is None:
@@ -224,9 +234,9 @@ class RoughnessGuidedRegraspTests(unittest.TestCase):
             + _TOOL.center_in_ee[2]
             + _APPROACH_CLEARANCE,
         )
-        self.assertTrue(next(RoughnessGuidedRegrasp.success(world)))
+        self.assertTrue(next(RoughnessGuidedRegrasp.success(_ctx(world))))
         world.blocks["rough"] = (_YELLOW[0] + 0.05, _YELLOW[1], _YELLOW[2] + 0.01)
-        self.assertFalse(next(RoughnessGuidedRegrasp.success(world)))
+        self.assertFalse(next(RoughnessGuidedRegrasp.success(_ctx(world))))
 
     def test_close_position_per_block(self) -> None:
         # 15.00 mm -> 2.936 mm, 15.88 mm -> 3.376 mm (1 mm gel overtravel;
@@ -244,7 +254,7 @@ class RoughnessGuidedRegraspTests(unittest.TestCase):
 
     def test_first_true_is_after_open_and_retract(self) -> None:
         _, world = _world(0)
-        plate, _ = world.object_pose(_ROUGH_PLATE)
+        plate, _ = world.object_pose(_YELLOW_PLATE.prim_path)
         policy, gripper_qpos = _run_until_success(world)
         assert policy.steps is not None
         # The place retract is the last step, so the first true verdict lands in it.
@@ -288,7 +298,7 @@ class RoughnessGuidedRegraspTests(unittest.TestCase):
         self.assertAlmostEqual(world.blocks["rough"][0], _YELLOW[0], places=6)
         self.assertAlmostEqual(world.blocks["rough"][1], _YELLOW[1], places=6)
         self.assertAlmostEqual(world.blocks["rough"][2], _YELLOW[2] + 0.01, places=6)
-        self.assertTrue(next(RoughnessGuidedRegrasp.success(world)))
+        self.assertTrue(next(RoughnessGuidedRegrasp.success(_ctx(world))))
 
     def test_expert_parks_smooth_then_grasps_rough(self) -> None:
         params, world = _world(4)
@@ -326,7 +336,7 @@ class RoughnessGuidedRegraspTests(unittest.TestCase):
         self.assertAlmostEqual(world.blocks["rough"][0], _YELLOW[0], places=6)
         self.assertAlmostEqual(world.blocks["rough"][1], _YELLOW[1], places=6)
         self.assertAlmostEqual(world.blocks["rough"][2], _YELLOW[2] + 0.01, places=6)
-        self.assertTrue(next(RoughnessGuidedRegrasp.success(world)))
+        self.assertTrue(next(RoughnessGuidedRegrasp.success(_ctx(world))))
 
 
 if __name__ == "__main__":

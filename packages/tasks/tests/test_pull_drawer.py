@@ -5,13 +5,13 @@ from __future__ import annotations
 import logging
 import unittest
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from _tool import gsmini_tool
 
 from openvitac_spec import GripperCapability
-from openvitac_tasks import Action
+from openvitac_tasks import Action, context_for
 from openvitac_tasks.motion import pad_close_q, quat_conjugate, quat_rotate
 from openvitac_tasks.tasks import pull_drawer
 
@@ -54,7 +54,9 @@ class PullDrawerGeometryTests(unittest.TestCase):
 
     def test_close_target_presses_the_gel_into_the_handle_nub(self) -> None:
         # 20 mm nub, 1.5 mm per pad: (0.020 - 0.003 - 0.0071276) / 2.
-        close_q = pad_close_q(_TOOL, pull_drawer._HANDLE_WIDTH, 0.0015)
+        close_q = pad_close_q(
+            _TOOL, cast(float, pull_drawer._UPPER_DRAWER.span_m), 0.0015
+        )
         # 0.0049362 is the same command from the hand-rounded 7.1276 mm gap;
         # the asset declares 7.127577 mm, hence the 1e-7 tolerance.
         self.assertAlmostEqual(close_q, 0.0049362, delta=1e-7)
@@ -190,6 +192,9 @@ class _World:
         self.gripper.set_target(action.gripper_qpos)
 
     def object_pose(self, prim_name: str):
+        # An Actor handle always sends the full prim path; the leaf form stays
+        # accepted because sim.Scene accepts it too.
+        prim_name = prim_name.rsplit("/", 1)[-1]
         if prim_name == "upper_drawer":
             # The drawer actor carries the cabinet's 90 deg rotation.
             return self.drawer, self.cabinet_quat
@@ -203,9 +208,11 @@ class _World:
 
 def _run_until_success(world: _World) -> pull_drawer._PullPolicy:
     """Drive the policy like the collector; return it at the first-true tick."""
-    policy = pull_drawer.PullDrawer.expert()
+    policy = pull_drawer.PullDrawer.expert(pull_drawer.PullDrawer)
     assert isinstance(policy, pull_drawer._PullPolicy)
-    verdicts = pull_drawer.PullDrawer.success(world)
+    verdicts = pull_drawer.PullDrawer.success(
+        context_for(cast(Any, world), pull_drawer.PullDrawer)
+    )
     while True:
         action = policy.step(world)
         if action is None:

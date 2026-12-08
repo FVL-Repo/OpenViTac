@@ -16,7 +16,14 @@ from openvitac_cli.tee import tee_output
 from openvitac_cli.video import render_video
 from openvitac_tactile.config import TactileCfg
 from openvitac_tactile.observation import TactileObservation
-from openvitac_tasks import TASKS, EpisodeRandomization, Task, TaskName
+from openvitac_tasks import (
+    TASKS,
+    EpisodeRandomization,
+    Task,
+    TaskContext,
+    TaskName,
+    context_for,
+)
 
 if TYPE_CHECKING:
     from isaaclab.sim import SimulationCfg
@@ -26,7 +33,6 @@ if TYPE_CHECKING:
     from openvitac_sim.tactile_bridge import PadSurface
     from openvitac_tasks import (
         Action,
-        ExpertPolicy,
         SuccessFn,
     )
     from openvitac_tasks.expert import ArmHandle, ExpertWorld
@@ -101,7 +107,7 @@ def _apply_action(scene: sim.Scene, action: Action) -> None:
 
 
 def _tick_success(
-    success: SuccessFn, world: ExpertWorld
+    success: SuccessFn, ctx: TaskContext
 ) -> Callable[[], bool]:
     """Return a lazy per-episode success reader.
 
@@ -115,7 +121,7 @@ def _tick_success(
     def read() -> bool:
         nonlocal source
         if source is None:
-            result = success(world)
+            result = success(ctx)
             if not isinstance(result, Iterator):
                 raise TypeError(
                     "per-tick success must return an Iterator[bool]"
@@ -128,8 +134,7 @@ def _tick_success(
 
 def _run_expert_rollout(
     scene: sim.Scene,
-    expert: Callable[[], ExpertPolicy],
-    success: SuccessFn,
+    task: Task,
     *,
     steps: int,
     sink: Callable[[sim.SceneObservation], None],
@@ -138,12 +143,15 @@ def _run_expert_rollout(
 ) -> Literal["success", "fail", "timeout", "policy_error"]:
     """Drive an explicit per-tick policy: apply action, then step once.
 
-    ``success`` runs after every physics step; the first True latches the
-    outcome, records the 1-based success step, and stops the rollout.  ``steps``
-    is the safety cap and maps to ``timeout``.  Exceptions from building the
-    policy or from its ``step`` are policy errors: the traceback is logged and
-    the episode is finalized with ``outcome=policy_error``; success-reader
-    failures keep propagating.
+    The collector owns the episode context: it builds one
+    :class:`TaskContext` here, hands the task to its ``expert`` factory and the
+    context to its ``success`` check, so both sides of a task read the same
+    episode.  ``success`` runs after every physics step; the first True latches
+    the outcome, records the 1-based success step, and stops the rollout.
+    ``steps`` is the safety cap and maps to ``timeout``.  Exceptions from
+    building the policy or from its ``step`` are policy errors: the traceback is
+    logged and the episode is finalized with ``outcome=policy_error``;
+    success-reader failures keep propagating.
     """
     if logger is not None:
         logger.info(
@@ -151,7 +159,8 @@ def _run_expert_rollout(
             steps,
             record_every,
         )
-    read_success = _tick_success(success, scene)
+    ctx = context_for(scene, task)
+    read_success = _tick_success(task.success, ctx)
     scene.set_step_sink(sink, every=record_every)
     scene.set_step_limit(steps)
     timed_out = False
@@ -160,7 +169,7 @@ def _run_expert_rollout(
     tick = 0
     try:
         try:
-            policy = expert()
+            policy = task.expert(task)
         except Exception:
             if logger is not None:
                 logger.exception("policy error in factory")
@@ -842,8 +851,7 @@ def _record(
 
         outcome = _run_expert_rollout(
             scene,
-            spec.expert,
-            spec.success,
+            spec,
             steps=steps,
             sink=sink,
             record_every=record_every,

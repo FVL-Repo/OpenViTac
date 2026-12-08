@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 from openvitac_cli.commands.collect import _run_expert_rollout
@@ -80,6 +81,13 @@ class _OneActionPolicy:
 def _never(world: object):
     while True:
         yield False
+
+
+def _TASK(expert: Any, success: Any) -> Any:
+    """The parts of a task the rollout reads: an expert factory and a gate."""
+    return SimpleNamespace(
+        name="rollout_fake", actors=(), expert=expert, success=success
+    )
 
 
 def _raising_success(world: object):
@@ -176,8 +184,7 @@ class BoundaryLoggingTests(unittest.TestCase):
             ):
                 outcome = _run_expert_rollout(
                     scene,
-                    _RaisingPolicy,
-                    _never,
+                    _TASK(lambda _task: _RaisingPolicy(), _never),
                     steps=10,
                     sink=lambda obs: None,
                     record_every=1,
@@ -200,8 +207,7 @@ class BoundaryLoggingTests(unittest.TestCase):
             ):
                 _run_expert_rollout(
                     scene,
-                    lambda: _OneActionPolicy(),
-                    _raising_success,
+                    _TASK(lambda _task: _OneActionPolicy(), _raising_success),
                     steps=10,
                     sink=lambda obs: None,
                     record_every=1,
@@ -221,8 +227,7 @@ class BoundaryLoggingTests(unittest.TestCase):
             ):
                 outcome = _run_expert_rollout(
                     scene,
-                    _ForeverPolicy,
-                    _never,
+                    _TASK(lambda _task: _ForeverPolicy(), _never),
                     steps=3,
                     sink=lambda obs: None,
                     record_every=1,
@@ -243,8 +248,7 @@ class BoundaryLoggingTests(unittest.TestCase):
             ):
                 outcome = _run_expert_rollout(
                     scene,
-                    lambda: _OneActionPolicy(),
-                    _never,
+                    _TASK(lambda _task: _OneActionPolicy(), _never),
                     steps=10,
                     sink=lambda obs: None,
                     record_every=1,

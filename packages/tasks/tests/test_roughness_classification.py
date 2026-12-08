@@ -5,19 +5,20 @@ from __future__ import annotations
 import logging
 import unittest
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from _tool import gsmini_tool
 
 from openvitac_spec import GripperCapability
-from openvitac_tasks import Action
+from openvitac_tasks import Action, TaskContext, context_for
 from openvitac_tasks.motion import pad_close_q, tool_center
-from openvitac_tasks.policy import MoveToolTo
+from openvitac_tasks.steps import MoveToolTo
 from openvitac_tasks.tasks.roughness_classification import (
     _APPROACH_CLEARANCE,
-    _BLOCK_WIDTH_BY_NAME,
     _GRASP_HEIGHT,
+    _ROUGH_BLOCK,
+    _SMOOTH_BLOCK,
     _SUCCESS_Z_TOLERANCE,
     _TARGET_BLOCK_Z,
     RoughnessClassification,
@@ -25,9 +26,11 @@ from openvitac_tasks.tasks.roughness_classification import (
 )
 
 _TOOL = gsmini_tool()
-# The two closes this task commands, through the asset's own close law.
+# The two closes this task commands, through the asset's own close law, off the
+# width each grasped actor declares.
 _CLOSE_Q = {
-    block: pad_close_q(_TOOL, width) for block, width in _BLOCK_WIDTH_BY_NAME.items()
+    actor.id: pad_close_q(_TOOL, cast(float, actor.span_m))
+    for actor in (_SMOOTH_BLOCK, _ROUGH_BLOCK)
 }
 
 _PLATES = {
@@ -141,19 +144,27 @@ class _World:
     def object_pose(
         self, prim_name: str
     ) -> tuple[tuple[float, float, float], tuple[float, float, float, float]]:
+        # An Actor handle always sends the full prim path; the leaf form stays
+        # accepted because sim.Scene accepts it too.
+        leaf = prim_name.rsplit("/", 1)[-1]
         for label, block in _BLOCKS.items():
-            if prim_name == block:
+            if leaf == block:
                 return self.blocks[label], (0.0, 0.0, 0.0, 1.0)
-        if prim_name in _PLATES:
-            return _PLATES[prim_name], (0.0, 0.0, 0.0, 1.0)
+        if leaf in _PLATES:
+            return _PLATES[leaf], (0.0, 0.0, 0.0, 1.0)
         raise KeyError(prim_name)
 
 
 def _policy() -> _RoughnessPolicy:
     """The task's registered expert, as its concrete policy type."""
-    policy = RoughnessClassification.expert()
+    policy = RoughnessClassification.expert(RoughnessClassification)
     assert isinstance(policy, _RoughnessPolicy)
     return policy
+
+
+def _ctx(world: _World) -> TaskContext:
+    """The per-episode context the collector builds for this fake world."""
+    return context_for(cast(Any, world), RoughnessClassification)
 
 
 def _run(world: _World) -> list[str]:
@@ -174,7 +185,7 @@ def _run(world: _World) -> list[str]:
 def _run_until_success(world: _World) -> tuple[_RoughnessPolicy, float]:
     """Drive the policy like the collector; return it at the first-true tick."""
     policy = _policy()
-    verdicts = RoughnessClassification.success(world)
+    verdicts = RoughnessClassification.success(_ctx(world))
     while True:
         action = policy.step(world)
         if action is None:
@@ -259,10 +270,10 @@ class RoughnessClassificationTests(unittest.TestCase):
                 + _TOOL.center_in_ee[2]
                 + _APPROACH_CLEARANCE,
             )
-            self.assertTrue(next(RoughnessClassification.success(world)))
+            self.assertTrue(next(RoughnessClassification.success(_ctx(world))))
 
             world.blocks[label] = (target[0] + 0.05, target[1], target[2] + 0.01)
-            self.assertFalse(next(RoughnessClassification.success(world)))
+            self.assertFalse(next(RoughnessClassification.success(_ctx(world))))
 
     def test_first_true_is_after_open_and_retract(self) -> None:
         target = _PLATES[_TARGETS["smooth"]]
@@ -312,7 +323,7 @@ class RoughnessClassificationTests(unittest.TestCase):
             self.assertAlmostEqual(placed[2], target[2] + 0.01, places=6)
             other = "rough" if label == "smooth" else "smooth"
             self.assertEqual(world.blocks[other], _STANDBY)
-            self.assertTrue(next(RoughnessClassification.success(world)))
+            self.assertTrue(next(RoughnessClassification.success(_ctx(world))))
 
 
 if __name__ == "__main__":

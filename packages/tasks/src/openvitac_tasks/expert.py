@@ -29,6 +29,8 @@ from openvitac_spec import GripperCapability, ToolGeometry
 if TYPE_CHECKING:
     import numpy.typing as npt
 
+    from .context import TaskContext
+
 Vec3 = tuple[float, float, float]
 Quat = tuple[float, float, float, float]  # XYZW
 
@@ -123,7 +125,11 @@ class ExpertWorld(Protocol):
         ...
 
     def object_pose(self, prim_name: str) -> tuple[Vec3, Quat]:
-        """Ground-truth world pose of a dynamic actor, by prim path or leaf name."""
+        """Ground-truth world pose of an actor, by full prim path or leaf name.
+
+        Task code does not call this: it holds an ``Actor`` handle and reads
+        ``pose``/``track``, which always pass the full prim path.
+        """
         ...
 
     def expert_param(self, name: str) -> str | float:
@@ -135,9 +141,10 @@ class ExpertWorld(Protocol):
         ...
 
 
-# A success check is a per-tick verdict generator: the collector creates the
-# iterator once per episode and advances it after each physics step.
-type SuccessFn = Callable[[ExpertWorld], Iterator[bool]]
+# A success check is a per-tick verdict generator over the episode context: the
+# collector builds the context once per episode, creates the iterator from it,
+# and advances the iterator after each physics step.
+type SuccessFn = Callable[[TaskContext], Iterator[bool]]
 
 
 @dataclass(frozen=True)
