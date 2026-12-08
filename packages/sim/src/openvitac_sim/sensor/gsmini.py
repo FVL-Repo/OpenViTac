@@ -653,6 +653,9 @@ class GsMiniSensor:
     _handles: Handles | None = field(default=None, init=False, repr=False)
 
     pad_proxy: ClassVar[bool] = True
+    supported_streams: ClassVar[frozenset[StreamKind]] = frozenset(
+        {"rgb", "depth", "marker_rgb"}
+    )
 
     @property
     def name(self) -> str:

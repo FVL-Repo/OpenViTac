@@ -1,6 +1,6 @@
 [project]
 name = "openvitac-spec"
-version = "0.0.0"
+version = "0.1.0"
 description = "OpenViTac pure-data scene and embodiment specs"
 requires-python = ">=3.12,<3.13"
 dependencies = []

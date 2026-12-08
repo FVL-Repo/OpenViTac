@@ -57,8 +57,8 @@ class PadObservation:
     age_ms: float
     stale: bool
     valid: bool = True
-    pad_usb_min_sd_mm: float | None = None
-    pad_usb_contact_vertices: int = 0
+    contact_min_sd_mm: float | None = None
+    contact_vertices: int = 0
 
     @property
     def pad_key(self) -> PadKey:
@@ -86,4 +86,13 @@ class TactileObservation:
     )
     tactile_depth: Mapping[PadKey, NDArray[np.float32]] = field(
         default_factory=_empty_depth
+    )
+    tactile_gel_particle: Mapping[PadKey, NDArray[np.uint8]] = field(
+        default_factory=_empty_rgb
+    )
+    tactile_force_field: Mapping[PadKey, NDArray[np.float32]] = field(
+        default_factory=_empty_depth
+    )
+    tactile_force_field_img: Mapping[PadKey, NDArray[np.uint8]] = field(
+        default_factory=_empty_rgb
     )

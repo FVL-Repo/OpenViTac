@@ -1,6 +1,6 @@
 [project]
 name = "openvitac-cli"
-version = "0.0.0"
+version = "0.1.0"
 description = "OpenViTac command-line interface"
 requires-python = ">=3.12,<3.13"
 dependencies = [

@@ -72,8 +72,8 @@ STATE_SLOT_DTYPE = np.dtype(
         ("pad_tracking_error_mm", "<f8", (MAX_PADS,)),
         ("pad_stale", "u1", (MAX_PADS,)),
         ("pad_valid", "u1", (MAX_PADS,)),
-        ("pad_usb_min_sd_mm", "<f8", (MAX_PADS,)),
-        ("pad_usb_contact_vertices", "<i4", (MAX_PADS,)),
+        ("pad_contact_min_sd_mm", "<f8", (MAX_PADS,)),
+        ("pad_contact_vertices", "<i4", (MAX_PADS,)),
         ("finger_seq", "<i8"),
         ("physx_step", "<i8"),
         ("timestamp_us", "<i8"),
@@ -116,10 +116,10 @@ class TactileState:
     pad_tracking_error_mm: NDArray[np.float64]
     pad_stale: NDArray[np.bool_]
     pad_valid: NDArray[np.bool_]
-    pad_usb_min_sd_mm: NDArray[np.float64] = field(
+    pad_contact_min_sd_mm: NDArray[np.float64] = field(
         default_factory=lambda: np.full((MAX_PADS,), np.nan, dtype=np.float64)
     )
-    pad_usb_contact_vertices: NDArray[np.int32] = field(
+    pad_contact_vertices: NDArray[np.int32] = field(
         default_factory=lambda: np.zeros((MAX_PADS,), dtype=np.int32)
     )
 
@@ -161,8 +161,8 @@ def _state_checksum(rec: NDArray[Any]) -> float:
         + np.nansum(rec["pad_contact_gradient"], dtype=np.float64)
         + np.nansum(rec["pad_force"], dtype=np.float64)
         + np.nansum(rec["pad_tracking_error_mm"], dtype=np.float64)
-        + np.nansum(rec["pad_usb_min_sd_mm"], dtype=np.float64)
-        + np.nansum(rec["pad_usb_contact_vertices"], dtype=np.float64)
+        + np.nansum(rec["pad_contact_min_sd_mm"], dtype=np.float64)
+        + np.nansum(rec["pad_contact_vertices"], dtype=np.float64)
     )
 
 
@@ -239,8 +239,8 @@ def write_state(
     rec["pad_tracking_error_mm"][0] = state.pad_tracking_error_mm
     rec["pad_stale"][0] = state.pad_stale.astype(np.uint8)
     rec["pad_valid"][0] = state.pad_valid.astype(np.uint8)
-    rec["pad_usb_min_sd_mm"][0] = state.pad_usb_min_sd_mm
-    rec["pad_usb_contact_vertices"][0] = state.pad_usb_contact_vertices
+    rec["pad_contact_min_sd_mm"][0] = state.pad_contact_min_sd_mm
+    rec["pad_contact_vertices"][0] = state.pad_contact_vertices
     rec["finger_seq"][0] = state.finger_seq
     rec["physx_step"][0] = state.physx_step
     rec["timestamp_us"][0] = state.timestamp_us
@@ -290,11 +290,11 @@ def read_state(shm_buf: ShmBuffer, last_seq: int = 0) -> TactileState | None:
             ),
             pad_stale=np.array(rec["pad_stale"][0], dtype=bool),
             pad_valid=np.array(rec["pad_valid"][0], dtype=bool),
-            pad_usb_min_sd_mm=np.array(
-                rec["pad_usb_min_sd_mm"][0], dtype=np.float64
+            pad_contact_min_sd_mm=np.array(
+                rec["pad_contact_min_sd_mm"][0], dtype=np.float64
             ),
-            pad_usb_contact_vertices=np.array(
-                rec["pad_usb_contact_vertices"][0], dtype=np.int32
+            pad_contact_vertices=np.array(
+                rec["pad_contact_vertices"][0], dtype=np.int32
             ),
         )
     return None

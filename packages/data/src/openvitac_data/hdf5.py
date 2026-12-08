@@ -26,7 +26,14 @@ from openvitac_data.stream import StreamReader, StreamWriter
 
 Outcome = Literal["success", "fail", "timeout", "unknown", "policy_error"]
 _TactileStatus = Literal["ok", "disabled", "failed"]
-_TactileImageStream = Literal["rgb", "marker_rgb", "depth"]
+_TactileImageStream = Literal[
+    "rgb",
+    "marker_rgb",
+    "depth",
+    "gel_particle",
+    "force_field",
+    "force_field_img",
+]
 _OUTCOMES: frozenset[str] = frozenset(
     ("success", "fail", "timeout", "unknown", "policy_error")
 )
@@ -35,6 +42,12 @@ _TACTILE_IMAGE_STREAMS: tuple[_TactileImageStream, ...] = (
     "rgb",
     "marker_rgb",
     "depth",
+    "gel_particle",
+    "force_field",
+    "force_field_img",
+)
+_TACTILE_RGB_STREAMS: frozenset[str] = frozenset(
+    ("rgb", "marker_rgb", "gel_particle", "force_field_img")
 )
 
 
@@ -162,6 +175,36 @@ def _tactile_image_rows(
     if rows.shape[0] != count:
         raise ValueError(f"{name} has {rows.shape[0]} frames but expected {count}")
     return np.ascontiguousarray(rows)
+
+
+def _vector_field_rows(
+    value: npt.NDArray[np.floating[Any]] | None,
+    name: str,
+    *,
+    count: int,
+) -> npt.NDArray[np.float32]:
+    """Normalize ``(H, W, 3)`` or ``(T, H, W, 3)`` vector field to float32 rows."""
+    if value is None:
+        raise ValueError(f"{name} is required when declared in image_streams")
+    rows = np.asarray(value)
+    if rows.ndim == 3:
+        rows = rows[None, ...]
+    elif rows.ndim != 4:
+        raise ValueError(
+            f"{name} must be (H, W, 3) or (T, H, W, 3), got {rows.shape}"
+        )
+    if rows.shape[1] < 1 or rows.shape[2] < 1 or rows.shape[3] != 3:
+        raise ValueError(
+            f"{name} must have trailing shape (H, W, 3) with H, W > 0, got {rows.shape}"
+        )
+    if rows.shape[0] != count:
+        raise ValueError(f"{name} has {rows.shape[0]} frames but expected {count}")
+    if not np.issubdtype(rows.dtype, np.floating):
+        raise ValueError(f"{name} must be floating, got {rows.dtype}")
+    out = np.ascontiguousarray(rows.astype(np.float32))
+    if not np.isfinite(out).all():
+        raise ValueError(f"{name} contains non-finite values")
+    return out
 
 
 def _scalar_rows(
@@ -366,7 +409,7 @@ class Hdf5EpisodeWriter(StreamWriter[Frame]):
                     f"tactile {pad.side!r} has a depth_camera but does not "
                     'declare the "depth" image stream'
                 )
-            if ("rgb" in streams or "marker_rgb" in streams) and (
+            if (set(streams) & _TACTILE_RGB_STREAMS) and (
                 pad.width is None or pad.height is None
             ):
                 raise ValueError(
@@ -474,7 +517,6 @@ class Hdf5EpisodeWriter(StreamWriter[Frame]):
         group.attrs["prim_path"] = pad.prim_path
         group.attrs["attachment_body"] = pad.attachment_body
         group.attrs["youngs_mpa"] = pad.youngs_mpa
-        group.attrs["E_MPa"] = pad.youngs_mpa
         group.attrs["strength"] = pad.strength
         group.attrs["max_vertices"] = max_vertices
         group.attrs["contact_count_semantics"] = "global_candidate_primitive_count"
@@ -807,16 +849,16 @@ class Hdf5EpisodeWriter(StreamWriter[Frame]):
                     f"tactile[{pad.side!r}].min_sd_full_mm",
                     count,
                 ),
-                "pad_usb_min_sd_mm": _float_scalar_rows(
-                    tactile.pad_usb_min_sd_mm,
-                    f"tactile[{pad.side!r}].pad_usb_min_sd_mm",
+                "contact_min_sd_mm": _float_scalar_rows(
+                    tactile.contact_min_sd_mm,
+                    f"tactile[{pad.side!r}].contact_min_sd_mm",
                     count,
                 ),
-                "pad_usb_contact_vertices": _int_scalar_rows(
+                "contact_vertices": _int_scalar_rows(
                     0
-                    if tactile.pad_usb_contact_vertices is None
-                    else tactile.pad_usb_contact_vertices,
-                    f"tactile[{pad.side!r}].pad_usb_contact_vertices",
+                    if tactile.contact_vertices is None
+                    else tactile.contact_vertices,
+                    f"tactile[{pad.side!r}].contact_vertices",
                     count,
                 ).astype(np.int32),
                 "tracking_error_mm": _float_scalar_rows(
@@ -890,6 +932,12 @@ class Hdf5EpisodeWriter(StreamWriter[Frame]):
                         height=depth_camera.height,
                         width=depth_camera.width,
                     )
+                elif stream == "force_field":
+                    rows[pad.side]["force_field"] = _vector_field_rows(
+                        value,
+                        f"tactile[{pad.side!r}].force_field",
+                        count=count,
+                    )
                 else:
                     if pad.width is None or pad.height is None:
                         raise RuntimeError(
@@ -955,8 +1003,8 @@ class Hdf5EpisodeWriter(StreamWriter[Frame]):
                     "contact_count",
                     "min_sd_proxy_mm",
                     "min_sd_full_mm",
-                    "pad_usb_min_sd_mm",
-                    "pad_usb_contact_vertices",
+                    "contact_min_sd_mm",
+                    "contact_vertices",
                     "tracking_error_mm",
                     "seq",
                     "finger_seq",
@@ -983,30 +1031,15 @@ class Hdf5EpisodeWriter(StreamWriter[Frame]):
                         maxshape=(None, 4, 4),
                         chunks=(1, 4, 4),
                     )
-                if "depth" in rows:
-                    depth = cast(npt.NDArray[np.float32], rows["depth"])
-                    group.create_dataset(
-                        "depth",
-                        data=depth,
-                        maxshape=(None, *depth.shape[1:]),
-                        chunks=(1, *depth.shape[1:]),
-                    )
-                if "rgb" in rows:
-                    rgb = cast(npt.NDArray[np.uint8], rows["rgb"])
-                    group.create_dataset(
-                        "rgb",
-                        data=rgb,
-                        maxshape=(None, *rgb.shape[1:]),
-                        chunks=(1, *rgb.shape[1:]),
-                    )
-                if "marker_rgb" in rows:
-                    marker_rgb = cast(npt.NDArray[np.uint8], rows["marker_rgb"])
-                    group.create_dataset(
-                        "marker_rgb",
-                        data=marker_rgb,
-                        maxshape=(None, *marker_rgb.shape[1:]),
-                        chunks=(1, *marker_rgb.shape[1:]),
-                    )
+                for stream in _TACTILE_IMAGE_STREAMS:
+                    if stream in rows:
+                        stream_rows = rows[stream]
+                        group.create_dataset(
+                            stream,
+                            data=stream_rows,
+                            maxshape=(None, *stream_rows.shape[1:]),
+                            chunks=(1, *stream_rows.shape[1:]),
+                        )
                 group.attrs["force_kind"] = self._tactile_force_kinds[side]
                 keys = [
                     "vertices",
@@ -1016,8 +1049,8 @@ class Hdf5EpisodeWriter(StreamWriter[Frame]):
                     "contact_count",
                     "min_sd_proxy_mm",
                     "min_sd_full_mm",
-                    "pad_usb_min_sd_mm",
-                    "pad_usb_contact_vertices",
+                    "contact_min_sd_mm",
+                    "contact_vertices",
                     "tracking_error_mm",
                     "seq",
                     "finger_seq",
@@ -1031,12 +1064,9 @@ class Hdf5EpisodeWriter(StreamWriter[Frame]):
                 ]
                 if "camera_pose" in rows:
                     keys.append("camera_pose")
-                if "depth" in rows:
-                    keys.append("depth")
-                if "rgb" in rows:
-                    keys.append("rgb")
-                if "marker_rgb" in rows:
-                    keys.append("marker_rgb")
+                for stream in _TACTILE_IMAGE_STREAMS:
+                    if stream in rows:
+                        keys.append(stream)
                 self._tactile_datasets[side] = {
                     key: cast(h5py.Dataset, group[key]) for key in keys
                 }
@@ -1181,8 +1211,8 @@ class Hdf5EpisodeReader(StreamReader[Frame]):
                     "contact_count",
                     "min_sd_proxy_mm",
                     "min_sd_full_mm",
-                    "pad_usb_min_sd_mm",
-                    "pad_usb_contact_vertices",
+                    "contact_min_sd_mm",
+                    "contact_vertices",
                     "tracking_error_mm",
                     "seq",
                     "finger_seq",
@@ -1194,9 +1224,7 @@ class Hdf5EpisodeReader(StreamReader[Frame]):
                     "timestamp_us",
                     "valid",
                     "camera_pose",
-                    "depth",
-                    "rgb",
-                    "marker_rgb",
+                    *_TACTILE_IMAGE_STREAMS,
                 )
                 self._tactile_datasets[side] = {
                     key: cast(h5py.Dataset, group[key])
@@ -1348,16 +1376,7 @@ class Hdf5EpisodeReader(StreamReader[Frame]):
                         rest_vertices=rest,
                         surface_triangles=triangles,
                         pad_frame=pad_frame,
-                        youngs_mpa=float(
-                            cast(
-                                float,
-                                pad_attrs[
-                                    "youngs_mpa"
-                                    if "youngs_mpa" in _keys(pad_attrs)
-                                    else "E_MPa"
-                                ],
-                            )
-                        ),
+                        youngs_mpa=float(cast(float, pad_attrs["youngs_mpa"])),
                         strength=float(cast(float, pad_attrs["strength"])),
                         prim_path=_attr_str(pad_attrs, "prim_path"),
                         attachment_body=_attr_str(pad_attrs, "attachment_body"),
@@ -1634,15 +1653,15 @@ class Hdf5EpisodeReader(StreamReader[Frame]):
             finger_age_ms=float(cast(Any, datasets["finger_age_ms"][index])),
             finger_stale=bool(cast(Any, datasets["finger_stale"][index])),
             timestamp_us=int(cast(Any, datasets["timestamp_us"][index])),
-            pad_usb_min_sd_mm=(
+            contact_min_sd_mm=(
                 None
-                if datasets.get("pad_usb_min_sd_mm") is None
-                else float(cast(Any, datasets["pad_usb_min_sd_mm"][index]))
+                if datasets.get("contact_min_sd_mm") is None
+                else float(cast(Any, datasets["contact_min_sd_mm"][index]))
             ),
-            pad_usb_contact_vertices=(
+            contact_vertices=(
                 0
-                if datasets.get("pad_usb_contact_vertices") is None
-                else int(cast(Any, datasets["pad_usb_contact_vertices"][index]))
+                if datasets.get("contact_vertices") is None
+                else int(cast(Any, datasets["contact_vertices"][index]))
             ),
             depth=(
                 None
@@ -1666,6 +1685,30 @@ class Hdf5EpisodeReader(StreamReader[Frame]):
                 else cast(
                     npt.NDArray[np.uint8],
                     np.asarray(datasets["marker_rgb"][index]),
+                )
+            ),
+            gel_particle=(
+                None
+                if datasets.get("gel_particle") is None
+                else cast(
+                    npt.NDArray[np.uint8],
+                    np.asarray(datasets["gel_particle"][index]),
+                )
+            ),
+            force_field=(
+                None
+                if datasets.get("force_field") is None
+                else cast(
+                    npt.NDArray[np.float32],
+                    np.asarray(datasets["force_field"][index]),
+                )
+            ),
+            force_field_img=(
+                None
+                if datasets.get("force_field_img") is None
+                else cast(
+                    npt.NDArray[np.uint8],
+                    np.asarray(datasets["force_field_img"][index]),
                 )
             ),
         )

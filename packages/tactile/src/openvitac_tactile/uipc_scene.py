@@ -624,8 +624,8 @@ class UipcScene:
             tracking_error_mm=float(state.pad_tracking_error_mm[index]),
             stale=bool(state.pad_stale[index]),
             valid=bool(state.pad_valid[index]),
-            usb_min_sd_mm=float(state.pad_usb_min_sd_mm[index]),
-            usb_contact_vertices=int(state.pad_usb_contact_vertices[index]),
+            contact_min_sd_mm=float(state.pad_contact_min_sd_mm[index]),
+            contact_vertices=int(state.pad_contact_vertices[index]),
         )
 
     def read_object(self, handle: ObjectHandle) -> ObjectState:
@@ -747,8 +747,8 @@ class UipcScene:
         pad_tracking = np.zeros((MAX_PADS,), dtype=np.float64)
         pad_stale = np.zeros((MAX_PADS,), dtype=np.bool_)
         pad_valid = np.zeros((MAX_PADS,), dtype=np.bool_)
-        pad_usb_min_sd = np.full((MAX_PADS,), np.nan, dtype=np.float64)
-        pad_usb_contact_vertices = np.zeros((MAX_PADS,), dtype=np.int32)
+        pad_contact_min_sd = np.full((MAX_PADS,), np.nan, dtype=np.float64)
+        pad_contact_vertices = np.zeros((MAX_PADS,), dtype=np.int32)
         contact_T: NDArray[np.float64] | None = None
         object_points: NDArray[np.float64] | None = None
         contact = self._contact_object
@@ -790,8 +790,8 @@ class UipcScene:
                     self._contact_object.local_max,
                     float(pad.cfg.material.contact_d_hat_m),
                 )
-                pad_usb_min_sd[index] = metrics.min_sd_mm
-                pad_usb_contact_vertices[index] = metrics.contact_vertices
+                pad_contact_min_sd[index] = metrics.min_sd_mm
+                pad_contact_vertices[index] = metrics.contact_vertices
             live_positions = np.asarray(
                 geometry.positions().view(), dtype=np.float64
             ).reshape(-1, 3)
@@ -847,8 +847,8 @@ class UipcScene:
             pad_tracking_error_mm=pad_tracking,
             pad_stale=pad_stale,
             pad_valid=pad_valid,
-            pad_usb_min_sd_mm=pad_usb_min_sd,
-            pad_usb_contact_vertices=pad_usb_contact_vertices,
+            pad_contact_min_sd_mm=pad_contact_min_sd,
+            pad_contact_vertices=pad_contact_vertices,
         )
 
     def close(self) -> None:

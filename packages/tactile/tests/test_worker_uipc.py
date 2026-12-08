@@ -189,8 +189,8 @@ class UipcWorkerSmokeTests(unittest.TestCase):
                 self.assertGreater(int(state.pad_n_vertices[1]), 0)
                 self.assertTrue(np.all(np.isfinite(state.pad_vertices[:2])))
                 self.assertTrue(np.all(np.isfinite(state.pad_contact_gradient[:2])))
-                self.assertTrue(np.all(np.isfinite(state.pad_usb_min_sd_mm[:2])))
-                self.assertTrue(np.all(state.pad_usb_contact_vertices[:2] >= 0))
+                self.assertTrue(np.all(np.isfinite(state.pad_contact_min_sd_mm[:2])))
+                self.assertTrue(np.all(state.pad_contact_vertices[:2] >= 0))
                 self.assertTrue(bool(state.pad_valid[0]))
                 self.assertTrue(bool(state.pad_valid[1]))
                 self.assertEqual(

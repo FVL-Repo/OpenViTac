@@ -50,7 +50,13 @@ from .assets import asset
 from .authority import require_tactile_worker
 from .gelpad_visual import GelpadVisual, visual_update_due
 from .robot import assemble_robot, resolve_joint_pos
-from .sensor import Sensor, make_sensor, sensor_class, sensor_has_pad_proxy
+from .sensor import (
+    Sensor,
+    make_sensor,
+    sensor_class,
+    sensor_has_pad_proxy,
+    sensor_supported_streams,
+)
 from .sensor.base import ContactObject, PadCameraRequest, World, WorldBuilder
 from .sensor.gsmini import BoundGsMiniSensor
 from .sensor.ids import BodyId, CameraId, Pose
@@ -107,6 +113,13 @@ def _unsupported_render_requests(spec: SceneSpec, tactile: TactileCfg) -> list[s
             continue
         binding = bindings.get(pad.name)
         if binding is not None and sensor_class(binding.sensor.kind) is not None:
+            supported = sensor_supported_streams(binding.sensor.kind)
+            missing = [kind for kind in pad.render_kinds if kind not in supported]
+            if not missing:
+                continue
+            unsupported.append(
+                f"{pad.name} ({binding.sensor.kind}): {missing}"
+            )
             continue
         kind = "unbound" if binding is None else binding.sensor.kind
         unsupported.append(f"{pad.name} ({kind}): {list(pad.render_kinds)}")
@@ -1249,7 +1262,7 @@ class Scene:
         if published is not None and self._tactile_sensors:
             self._observe_tactile_sensors(published)
         # Stamp the 0-based index of the step just completed; the sink receives
-        # that index (via read()) so v3 timestamps use physics time.
+        # that index (via read()) so frame timestamps use physics time.
         self._last_step_index = self._steps_taken
         self._steps_taken += 1
         if record_frame and self._step_sink is not None:
@@ -1562,6 +1575,9 @@ class Scene:
         depth: dict[str, npt.NDArray[np.float32]] = {}
         rgb: dict[str, npt.NDArray[np.uint8]] = {}
         marker: dict[str, npt.NDArray[np.uint8]] = {}
+        gel_particle: dict[str, npt.NDArray[np.uint8]] = {}
+        force_field: dict[str, npt.NDArray[np.float32]] = {}
+        force_field_img: dict[str, npt.NDArray[np.uint8]] = {}
         heights: dict[str, npt.NDArray[np.float64]] = {}
         for side, sensor in sorted(self._tactile_sensors.items()):
             observation = sensor.observe(snap)
@@ -1575,6 +1591,15 @@ class Scene:
             marker_image = streams.get("marker_rgb")
             if marker_image is not None:
                 marker[side] = cast(npt.NDArray[np.uint8], marker_image)
+            gp_image = streams.get("gel_particle")
+            if gp_image is not None:
+                gel_particle[side] = cast(npt.NDArray[np.uint8], gp_image)
+            ff_values = streams.get("force_field")
+            if ff_values is not None:
+                force_field[side] = cast(npt.NDArray[np.float32], ff_values)
+            ff_image = streams.get("force_field_img")
+            if ff_image is not None:
+                force_field_img[side] = cast(npt.NDArray[np.uint8], ff_image)
             height_image = observation.extras().get("height_mm")
             if height_image is not None:
                 heights[side] = cast(npt.NDArray[np.float64], height_image)
@@ -1588,6 +1613,12 @@ class Scene:
         if self._tactile_sensors:
             updates["tactile_rgb"] = rgb
             updates["tactile_marker_rgb"] = marker
+            if gel_particle:
+                updates["tactile_gel_particle"] = gel_particle
+            if force_field:
+                updates["tactile_force_field"] = force_field
+            if force_field_img:
+                updates["tactile_force_field_img"] = force_field_img
         self._tactile_height_maps = heights
         self._tactile_frame_cameras = {
             str(camera): pose.matrix for camera, pose in snap.cameras.items()

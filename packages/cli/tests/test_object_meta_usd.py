@@ -1,4 +1,4 @@
-"""Every task's v3 object meta keeps its source USD provenance."""
+"""Every task's object meta keeps its source USD provenance."""
 
 from __future__ import annotations
 

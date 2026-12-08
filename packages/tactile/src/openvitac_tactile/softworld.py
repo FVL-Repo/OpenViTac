@@ -56,8 +56,8 @@ class PadState:
     tracking_error_mm: float
     stale: bool
     valid: bool
-    usb_min_sd_mm: float
-    usb_contact_vertices: int
+    contact_min_sd_mm: float
+    contact_vertices: int
 
 
 @dataclass(frozen=True)

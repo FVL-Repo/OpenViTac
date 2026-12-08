@@ -110,6 +110,9 @@ def _tactile(
     depth: np.ndarray | None = None,
     rgb: np.ndarray | None = None,
     marker_rgb: np.ndarray | None = None,
+    gel_particle: np.ndarray | None = None,
+    force_field: np.ndarray | None = None,
+    force_field_img: np.ndarray | None = None,
 ) -> TactileFrame:
     return TactileFrame(
         side=side,
@@ -130,11 +133,14 @@ def _tactile(
         physx_step=seq,
         finger_age_ms=1.5,
         finger_stale=False,
-        pad_usb_min_sd_mm=0.25,
-        pad_usb_contact_vertices=3,
+        contact_min_sd_mm=0.25,
+        contact_vertices=3,
         depth=depth,
         rgb=rgb,
         marker_rgb=marker_rgb,
+        gel_particle=gel_particle,
+        force_field=force_field,
+        force_field_img=force_field_img,
     )
 
 
@@ -216,8 +222,11 @@ class EpisodeRoundTripTests(unittest.TestCase):
                 writer.append(_frame(None))
 
 
-class V3RoundTripTests(unittest.TestCase):
-    def test_v3_write_read_round_trip(self) -> None:
+class SchemaV1RoundTripTests(unittest.TestCase):
+    def test_schema_version_is_1(self) -> None:
+        self.assertEqual(SCHEMA_VERSION, 1)
+
+    def test_write_read_round_trip(self) -> None:
         pads = (_pad("left"), _pad("right"))
         objects = (
             ObjectMeta(
@@ -240,7 +249,7 @@ class V3RoundTripTests(unittest.TestCase):
             tactile_status="ok",
         )
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "v3.h5"
+            path = Path(directory) / "v1.h5"
             with Hdf5EpisodeWriter(path, meta) as writer:
                 for index, timestamp in enumerate((0, 8333)):
                     writer.append(
@@ -255,7 +264,7 @@ class V3RoundTripTests(unittest.TestCase):
                     )
 
             with cast(Any, h5py.File(path, "r")) as file:
-                self.assertEqual(int(file.attrs["schema_version"]), 3)
+                self.assertEqual(int(file.attrs["schema_version"]), 1)
                 self.assertEqual(file.attrs["episode_id"], "episode_1")
                 self.assertEqual(file.attrs["tactile_status"], "ok")
                 self.assertEqual(file["frames/timestamp_us"].shape, (2,))
@@ -280,10 +289,11 @@ class V3RoundTripTests(unittest.TestCase):
                     file["meta/tactile/left"].attrs["attachment_body"],
                     "gelsight_mini_case_left",
                 )
-                self.assertEqual(file["meta/tactile/left"].attrs["E_MPa"], 0.1)
+                self.assertEqual(file["meta/tactile/left"].attrs["youngs_mpa"], 0.1)
+                self.assertNotIn("E_MPa", file["meta/tactile/left"].attrs)
 
             with Hdf5EpisodeReader(path) as reader:
-                self.assertEqual(reader.meta.schema_version, 3)
+                self.assertEqual(reader.meta.schema_version, 1)
                 self.assertEqual(reader.meta.episode_id, "episode_1")
                 self.assertEqual(reader.meta.tactile_status, "ok")
                 self.assertEqual(
@@ -319,11 +329,11 @@ class V3RoundTripTests(unittest.TestCase):
                 self.assertTrue(np.isnan(left.min_sd_full_mm))
                 assert left.force is not None
                 self.assertTrue(np.all(np.isnan(left.force)))
-                assert left.pad_usb_min_sd_mm is not None
-                self.assertAlmostEqual(float(left.pad_usb_min_sd_mm), 0.25)
-                self.assertEqual(left.pad_usb_contact_vertices, 3)
+                assert left.contact_min_sd_mm is not None
+                self.assertAlmostEqual(float(left.contact_min_sd_mm), 0.25)
+                self.assertEqual(left.contact_vertices, 3)
 
-    def test_v3_depth_round_trip(self) -> None:
+    def test_depth_round_trip(self) -> None:
         depth_camera = DepthCameraMeta(
             width=4,
             height=3,
@@ -365,7 +375,7 @@ class V3RoundTripTests(unittest.TestCase):
                 assert stored is not None
                 np.testing.assert_array_equal(stored, depth)
 
-    def test_v3_rgb_round_trip(self) -> None:
+    def test_rgb_round_trip(self) -> None:
         rgb = np.zeros((240, 320, 3), dtype=np.uint8)
         rgb[10:20, 30:40] = (10, 200, 40)
         with tempfile.TemporaryDirectory() as directory:
@@ -391,7 +401,7 @@ class V3RoundTripTests(unittest.TestCase):
                 self.assertEqual(stored.dtype, np.uint8)
                 np.testing.assert_array_equal(stored, rgb)
 
-    def test_v3_marker_rgb_round_trip(self) -> None:
+    def test_marker_rgb_round_trip(self) -> None:
         marker = np.zeros((240, 320, 3), dtype=np.uint8)
         marker[10:20, 30:40] = (250, 40, 10)
         with tempfile.TemporaryDirectory() as directory:
@@ -417,9 +427,61 @@ class V3RoundTripTests(unittest.TestCase):
                 self.assertEqual(stored.dtype, np.uint8)
                 np.testing.assert_array_equal(stored, marker)
 
-    def test_v3_requires_timestamps(self) -> None:
+    def test_neote_streams_round_trip(self) -> None:
+        gel = np.full((240, 320, 3), 120, dtype=np.uint8)
+        ff_img = np.full((240, 320, 3), 45, dtype=np.uint8)
+        ff = np.ones((6, 7, 3), dtype=np.float32) * 0.25
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "v3_no_ts.h5"
+            path = Path(directory) / "neote.h5"
+            with Hdf5EpisodeWriter(
+                path,
+                _meta(
+                    SCHEMA_VERSION,
+                    tactile=(
+                        _pad(
+                            "left",
+                            image_streams=(
+                                "gel_particle",
+                                "force_field",
+                                "force_field_img",
+                            ),
+                        ),
+                    ),
+                ),
+            ) as writer:
+                writer.append(
+                    _frame(
+                        0,
+                        tactile={
+                            "left": _tactile(
+                                "left",
+                                1,
+                                0,
+                                gel_particle=gel,
+                                force_field=ff,
+                                force_field_img=ff_img,
+                            )
+                        },
+                    )
+                )
+            with Hdf5EpisodeReader(path) as reader:
+                self.assertEqual(
+                    reader.meta.tactile[0].image_streams,
+                    ("gel_particle", "force_field", "force_field_img"),
+                )
+                frame = next(iter(reader))
+                assert frame.tactile is not None
+                pad = frame.tactile["left"]
+                assert pad.gel_particle is not None
+                assert pad.force_field is not None
+                assert pad.force_field_img is not None
+                np.testing.assert_array_equal(pad.gel_particle, gel)
+                np.testing.assert_array_equal(pad.force_field, ff)
+                np.testing.assert_array_equal(pad.force_field_img, ff_img)
+
+    def test_requires_timestamps(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "no_ts.h5"
             with (
                 Hdf5EpisodeWriter(
                     path,
@@ -435,9 +497,9 @@ class V3RoundTripTests(unittest.TestCase):
                     )
                 )
 
-    def test_v3_randomization_attrs_round_trip(self) -> None:
+    def test_randomization_attrs_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "v3_dr.h5"
+            path = Path(directory) / "dr.h5"
             meta = _meta(SCHEMA_VERSION, tactile=(_pad("left"),))
             meta = replace(
                 meta,
@@ -465,7 +527,7 @@ class V3RoundTripTests(unittest.TestCase):
                 self.assertAlmostEqual(float(stored["actor.start_slot.pos_x"]), 0.41)
 
 
-class V3ImageStreamDeclarationTests(unittest.TestCase):
+class ImageStreamDeclarationTests(unittest.TestCase):
     """Dataset presence follows meta.image_streams, never the first frame."""
 
     @staticmethod
@@ -600,7 +662,9 @@ class V3ImageStreamDeclarationTests(unittest.TestCase):
 
 
 class ReaderSchemaValidationTests(unittest.TestCase):
-    def _write_v3(self, path: Path, *, image_streams: tuple[str, ...] = ()) -> None:
+    def _write_episode(
+        self, path: Path, *, image_streams: tuple[str, ...] = ()
+    ) -> None:
         with Hdf5EpisodeWriter(
             path,
             _meta(
@@ -620,25 +684,25 @@ class ReaderSchemaValidationTests(unittest.TestCase):
     def test_mismatched_frame_lengths_raise_schema_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "mismatch.h5"
-            self._write_v3(path)
+            self._write_episode(path)
             with cast(Any, h5py.File(path, "r+")) as file:
                 file["frames/tactile/left/vertices"].resize(1, axis=0)
             with self.assertRaisesRegex(Hdf5SchemaError, "disagree on length"):
                 Hdf5EpisodeReader(path)
 
-    def test_missing_v3_camera_pose_raises_schema_error(self) -> None:
+    def test_missing_camera_pose_raises_schema_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "no_pose.h5"
-            self._write_v3(path)
+            self._write_episode(path)
             with cast(Any, h5py.File(path, "r+")) as file:
                 del file["meta/cameras/head/pos"]
             with self.assertRaises(Hdf5SchemaError):
                 Hdf5EpisodeReader(path)
 
-    def test_v3_ok_outcome_is_rejected(self) -> None:
+    def test_ok_outcome_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "v3_ok.h5"
-            self._write_v3(path)
+            path = Path(directory) / "ok.h5"
+            self._write_episode(path)
             with cast(Any, h5py.File(path, "r+")) as file:
                 file.attrs["outcome"] = "ok"
             with self.assertRaisesRegex(ValueError, "invalid outcome 'ok'"):

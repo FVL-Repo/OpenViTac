@@ -7,6 +7,7 @@ from .registry import (
     make_sensor,
     sensor_class,
     sensor_has_pad_proxy,
+    sensor_supported_streams,
 )
 from .snapshot import DeformableState, Requires, RigidState, TickSnapshot
 
@@ -27,4 +28,5 @@ __all__ = [
     "make_sensor",
     "sensor_class",
     "sensor_has_pad_proxy",
+    "sensor_supported_streams",
 ]

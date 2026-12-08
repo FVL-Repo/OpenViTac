@@ -201,7 +201,17 @@ def _pad_for_side(
         marker_rows=sensor.marker_rows,
         marker_cols=sensor.marker_cols,
         render_kinds=tuple(
-            kind for kind in sensor.data_types if kind in ("rgb", "marker_rgb", "depth")
+            kind
+            for kind in sensor.data_types
+            if kind
+            in (
+                "rgb",
+                "marker_rgb",
+                "depth",
+                "gel_particle",
+                "force_field",
+                "force_field_img",
+            )
         ),
     )
 
@@ -221,8 +231,8 @@ def tactile_cfg_from_sensor(
     existing right pad.  A declaration containing both left and right tokens
     is ambiguous and rejected.
 
-    The pad rest frame position/rotation is deliberately identity: it is a
-    stage-2 placeholder, real calibration from the robot body/USD is pending.
+    The pad rest frame position/rotation is deliberately identity placeholder; real
+    calibration from the robot body/USD is derived at Scene bind time.
     """
     parts = (
         sensor.prim_path,
@@ -516,8 +526,8 @@ class TactileBridge:
             tracking_error_mm=float(state.pad_tracking_error_mm[index]),
             stale=bool(state.pad_stale[index]),
             valid=bool(state.pad_valid[index]),
-            usb_min_sd_mm=float(state.pad_usb_min_sd_mm[index]),
-            usb_contact_vertices=int(state.pad_usb_contact_vertices[index]),
+            contact_min_sd_mm=float(state.pad_contact_min_sd_mm[index]),
+            contact_vertices=int(state.pad_contact_vertices[index]),
         )
 
     def read_object(self, handle: ObjectHandle) -> ObjectState:
@@ -756,7 +766,9 @@ class TactileBridge:
             force = (
                 pad.force.astype(np.float32) if force_kind == "net_force" else None
             )
-            usb_sd = pad.usb_min_sd_mm if np.isfinite(pad.usb_min_sd_mm) else None
+            contact_sd = (
+                pad.contact_min_sd_mm if np.isfinite(pad.contact_min_sd_mm) else None
+            )
             pads[pad_cfg.side] = PadObservation(
                 side=pad_cfg.side,
                 vertices=pad.vertices if pad.n_vertices > 0 else None,
@@ -772,8 +784,8 @@ class TactileBridge:
                 age_ms=0.0,
                 stale=pad.stale,
                 valid=pad.valid,
-                pad_usb_min_sd_mm=usb_sd,
-                pad_usb_contact_vertices=pad.usb_contact_vertices,
+                contact_min_sd_mm=contact_sd,
+                contact_vertices=pad.contact_vertices,
             )
         objects: dict[str, ObjectObservation] = {}
         for handle in self._object_handles.values():

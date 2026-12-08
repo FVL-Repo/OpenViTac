@@ -122,7 +122,7 @@ class TactileCollectTests(unittest.TestCase):
     def test_collect_has_no_public_tactile_switch(self) -> None:
         self.assertNotIn("tactile", inspect.signature(collect).parameters)
 
-    def test_v3_round_trip_from_synthetic_observation(self) -> None:
+    def test_round_trip_from_synthetic_observation(self) -> None:
         cfg = _cfg()
         left_world = np.eye(4)
         left_world[:3, 3] = (0.10, -0.02, 0.30)
@@ -173,7 +173,7 @@ class TactileCollectTests(unittest.TestCase):
             rot=(0.0, 0.0, 0.0, 1.0),
         )
         meta = EpisodeMeta(
-            schema_version=3,
+            schema_version=1,
             task_id="test",
             sim_dt=8333,
             joint_names=("j0",),
@@ -216,7 +216,7 @@ class TactileCollectTests(unittest.TestCase):
                         )
                     )
             with Hdf5EpisodeReader(path) as reader:
-                self.assertEqual(reader.meta.schema_version, 3)
+                self.assertEqual(reader.meta.schema_version, 1)
                 self.assertEqual(reader.meta.episode_id, "episode")
                 self.assertEqual(reader.meta.tactile_status, "ok")
                 self.assertEqual(len(reader.meta.tactile), 2)
@@ -352,7 +352,7 @@ class TactileCollectTests(unittest.TestCase):
         )
         self.assertEqual([pad.side for pad in pads], ["left"])
         meta = EpisodeMeta(
-            schema_version=3,
+            schema_version=1,
             task_id="test",
             sim_dt=8333,
             joint_names=("j0",),

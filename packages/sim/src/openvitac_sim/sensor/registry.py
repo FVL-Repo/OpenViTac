@@ -40,6 +40,18 @@ def sensor_has_pad_proxy(kind: SensorKind) -> bool:
     return bool(getattr(sensor, "pad_proxy", False))
 
 
+def sensor_supported_streams(kind: SensorKind) -> frozenset[str]:
+    """Stream kinds produced by the sim adapter for ``kind``."""
+    sensor = SENSOR_CLASSES.get(kind)
+    if sensor is None:
+        empty: frozenset[str] = frozenset()
+        return empty
+    supported = getattr(sensor, "supported_streams", None)
+    if supported is None:
+        return frozenset({"rgb", "depth", "marker_rgb"})
+    return frozenset(str(item) for item in supported)
+
+
 def make_sensor(
     kind: SensorKind,
     *,

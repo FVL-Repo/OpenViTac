@@ -17,7 +17,14 @@ type BoxSpec = tuple[tuple[float, float, float], tuple[float, float, float]]
 type FallbackMode = Literal["fail", "disable_tactile", "physx_only"]
 type ForceKind = Literal["net_force", "contact_gradient", "none"]
 type PadGeometryKind = Literal["box", "tet_mesh"]
-type PadRenderKind = Literal["rgb", "marker_rgb", "depth"]
+type PadRenderKind = Literal[
+    "rgb",
+    "marker_rgb",
+    "depth",
+    "gel_particle",
+    "force_field",
+    "force_field_img",
+]
 
 DEFAULT_UIPC_WORKSPACE = "/tmp/openvitac_uipc"
 

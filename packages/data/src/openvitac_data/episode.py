@@ -5,7 +5,7 @@ import numpy as np
 import numpy.typing as npt
 from typing_extensions import TypeVar
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 1
 
 T = TypeVar("T", default="EpisodeExtra")
 
@@ -122,15 +122,24 @@ class PadTactileMeta:
     depth_camera: DepthCameraMeta | None = None
     """Authored depth camera calibrated for this pad, when one is recorded."""
 
-    image_streams: tuple[Literal["rgb", "marker_rgb", "depth"], ...] = ()
-    """Image streams recorded for this pad.
+    image_streams: tuple[
+        Literal[
+            "rgb",
+            "marker_rgb",
+            "depth",
+            "gel_particle",
+            "force_field",
+            "force_field_img",
+        ],
+        ...,
+    ] = ()
+    """Streams recorded under ``/frames/tactile/<side>`` for this pad.
 
-    This is the schema's declaration of which per-frame datasets exist under
-    ``/frames/tactile/<side>``. A writer creates exactly these datasets on the
-    first append, requires every append to carry them, and rejects streams that
-    were not declared. ``"depth"`` also requires ``depth_camera``; ``"rgb"`` and
-    ``"marker_rgb"`` require ``width``/``height``. An empty tuple means the pad
-    records no images.
+    A writer creates exactly these datasets on the first append, requires every
+    append to carry them, and rejects streams that were not declared.
+    ``"depth"`` also requires ``depth_camera``; ``"rgb"``, ``"marker_rgb"``,
+    ``"gel_particle"``, and ``"force_field_img"`` require ``width``/``height``.
+    An empty tuple means the pad records no optical or force-field streams.
     """
 
     @property
@@ -203,13 +212,16 @@ class TactileFrame:
     finger_age_ms: float | npt.NDArray[np.float32] | None = None
     finger_stale: bool | npt.NDArray[np.bool_] | None = None
     timestamp_us: int | npt.NDArray[np.int64] | None = None
-    pad_usb_min_sd_mm: float | npt.NDArray[np.float32] | None = None
-    pad_usb_contact_vertices: int | npt.NDArray[np.int32] | None = None
+    contact_min_sd_mm: float | npt.NDArray[np.float32] | None = None
+    contact_vertices: int | npt.NDArray[np.int32] | None = None
     camera_pose: npt.NDArray[np.float64] | None = None  # (4,4) or (T,4,4)
     """``world <- camera`` used by the imaging pass for this frame."""
     depth: npt.NDArray[np.float32] | None = None  # (H, W) or (T, H, W), metres
     rgb: npt.NDArray[np.uint8] | None = None  # (H, W, 3) or (T, H, W, 3)
     marker_rgb: npt.NDArray[np.uint8] | None = None  # (H, W, 3) or (T, H, W, 3)
+    gel_particle: npt.NDArray[np.uint8] | None = None  # (H, W, 3) or (T, H, W, 3)
+    force_field: npt.NDArray[np.float32] | None = None  # (Hf, Wf, 3) or (T, Hf, Wf, 3)
+    force_field_img: npt.NDArray[np.uint8] | None = None  # (H, W, 3) or (T, H, W, 3)
 
     @property
     def pad_key(self) -> str:

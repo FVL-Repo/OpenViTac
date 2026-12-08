@@ -18,11 +18,20 @@ if TYPE_CHECKING:
     from .embodiment import EmbodimentSpec
 
 type SensorKind = Literal["gsmini", "xense_ws", "neote"]
-type StreamKind = Literal["rgb", "depth", "marker_rgb"]
+type StreamKind = Literal[
+    "rgb",
+    "depth",
+    "marker_rgb",
+    "gel_particle",
+    "force_field",
+    "force_field_img",
+]
 
 # Runtime consumers match on these kinds and silently drop anything else, so an
 # unknown token (e.g. a ``"rgba"`` typo) would otherwise render nothing.
-_STREAM_KINDS: frozenset[StreamKind] = frozenset({"rgb", "depth", "marker_rgb"})
+_STREAM_KINDS: frozenset[StreamKind] = frozenset(
+    {"rgb", "depth", "marker_rgb", "gel_particle", "force_field", "force_field_img"}
+)
 _DEFAULT_STREAMS: tuple[StreamKind, ...] = ("rgb", "depth", "marker_rgb")
 
 
