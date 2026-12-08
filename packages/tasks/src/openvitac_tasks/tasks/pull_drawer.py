@@ -15,11 +15,9 @@ import math
 from collections.abc import Iterator
 
 from openvitac_spec import (
-    FRANKA_PANDA_GSMINI,
     Actor,
     CameraSpec,
     PinholeIntrinsics,
-    gsmini_pair,
 )
 
 from ..base import Task
@@ -109,18 +107,6 @@ _UPPER_DRAWER_DENSITY = 205.7
 # shelf drag demands (mu m g = 2.5 * 3.2 N); the block tasks keep the 1 mm
 # default (7.85 N).
 _GRASP_OVERTRAVEL = 0.0015
-
-# Nominal arm pose; the gripper opening comes from the embodiment, which is the
-# side that knows which tool is mounted.
-_TASK_INITIAL_JOINT_POS = {
-    "panda_joint1": -0.010809095,
-    "panda_joint2": 0.096037410,
-    "panda_joint3": 0.000734462,
-    "panda_joint4": -2.433035851,
-    "panda_joint5": 0.035354517,
-    "panda_joint6": 2.500859022,
-    "panda_joint7": 0.741,
-}
 
 _PLATE = Actor(
     "plate.usda",
@@ -299,8 +285,6 @@ def _success(ctx: TaskContext) -> Iterator[bool]:
 
 PullDrawer = Task(
     name="pull_drawer",
-    embodiment=FRANKA_PANDA_GSMINI,
-    sensors=gsmini_pair(streams=("rgb", "depth", "marker_rgb")),
     cameras=(
         CameraSpec(
             prim_path="/World/Camera",
@@ -313,14 +297,6 @@ PullDrawer = Task(
                 focal_length=1.6, focus_distance=1.0, horizontal_aperture=2.4
             ),
         ),
-        # Authored in the robot USD; rides the wrist mount.
-        CameraSpec(
-            prim_path="/World/Robot/WristCamera/Camera",
-            role="wrist",
-            width=480,
-            height=270,
-            mount="/World/Robot/WristCamera",
-        ),
     ),
     actors=(
         _PLATE,
@@ -331,6 +307,4 @@ PullDrawer = Task(
     instruction="Grasp the upper drawer handle and pull the upper drawer open.",
     expert=_PullPolicy,
     success=_success,
-    joint_pos=_TASK_INITIAL_JOINT_POS,
-    required_capabilities=frozenset({"binary_close"}),
 )

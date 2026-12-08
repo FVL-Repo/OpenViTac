@@ -64,6 +64,36 @@ class ShippedAssetTests(unittest.TestCase):
         self.assertEqual(self.tool.finger_command_for_gap(1.0), self.tool.q_open)
 
 
+_ROBOTIQ = Path(__file__).resolve().parents[3] / "assets/embodiment/franka_robotiq.usda"
+
+
+class ShippedRobotiqAssetTests(unittest.TestCase):
+    """The Robotiq 2F-85 + XenseWS asset's nonlinear close-law table."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tool = read_tool_geometry(_ROBOTIQ, ee_link="panda_link8")
+
+    def test_reads_48_degree_table_and_checkpoints(self) -> None:
+        self.assertEqual(len(self.tool.pad_gap_samples), 48)
+        self.assertTrue(self.tool.closed_at_upper)
+        for deg, want in (
+            (0.0, 0.0872868),
+            (27.20, 0.0399784),
+            (29.70, 0.0351290),
+            (47.0, 0.0008134),
+        ):
+            got = self.tool.pad_gap(math.radians(deg))
+            self.assertAlmostEqual(got, want, delta=1e-5, msg=f"q={deg} deg")
+
+    def test_table_round_trips_inverse(self) -> None:
+        for gap in (0.005, 0.015, 0.035, 0.040, 0.070):
+            q = self.tool.finger_command_for_gap(gap)
+            self.assertAlmostEqual(self.tool.pad_gap(q), gap, delta=1e-6)
+        self.assertEqual(self.tool.finger_command_for_gap(-1.0), self.tool.q_closed)
+        self.assertEqual(self.tool.finger_command_for_gap(1.0), self.tool.q_open)
+
+
 class GeometryValidationTests(unittest.TestCase):
     def _tool(self, **overrides: object) -> ToolGeometry:
         fields: dict[str, object] = {
@@ -95,6 +125,20 @@ class GeometryValidationTests(unittest.TestCase):
             {"finger_count": 0},
             {"finger_q": (0.04, 0.04)},
             {"pad_normal_in_ee": (0.0, -1.0, 0.0) and (0.0, -2.0, 0.0)},
+        ):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                self._tool(**bad)
+
+    def test_rejects_invalid_pad_gap_samples(self) -> None:
+        for bad in (
+            {"pad_gap_samples": (0.0,)},
+            {"pad_gap_samples": (0.0, 0.05, 0.04, 0.08)},
+            {"pad_gap_samples": (0.01, 0.04, 0.08)},
+            {"pad_gap_samples": (0.0, 0.04, 0.07)},
+            {
+                "closed_at_upper": True,
+                "pad_gap_samples": (0.0, 0.04, 0.08),
+            },
         ):
             with self.assertRaises(ValueError, msg=str(bad)):
                 self._tool(**bad)

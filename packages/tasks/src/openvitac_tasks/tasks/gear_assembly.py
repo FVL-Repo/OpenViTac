@@ -18,7 +18,6 @@ from openvitac_spec import (
     CameraSpec,
     PinholeIntrinsics,
     RevoluteJoint,
-    xense_pair,
 )
 
 from ..base import Task
@@ -63,7 +62,6 @@ def _todo_success(ctx: TaskContext) -> Iterator[bool]:
 GearAssembly = Task(
     name="gear_assembly",
     embodiment=FRANKA_ROBOTIQ,
-    sensors=xense_pair(),
     cameras=(
         CameraSpec(
             prim_path="/World/Camera",
@@ -75,14 +73,6 @@ GearAssembly = Task(
             intrinsics=PinholeIntrinsics(
                 focal_length=1.6, focus_distance=1.0, horizontal_aperture=2.4
             ),
-        ),
-        # Authored in the robot USD; rides the wrist mount.
-        CameraSpec(
-            prim_path="/World/Robot/WristCamera/Camera",
-            role="wrist",
-            width=480,
-            height=270,
-            mount="/World/Robot/WristCamera",
         ),
     ),
     actors=(

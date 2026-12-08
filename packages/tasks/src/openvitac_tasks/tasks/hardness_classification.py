@@ -11,11 +11,9 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from openvitac_spec import (
-    FRANKA_PANDA_GSMINI,
     Actor,
     CameraSpec,
     PinholeIntrinsics,
-    gsmini_pair,
 )
 
 from ..base import Task
@@ -45,8 +43,6 @@ def _todo_success(ctx: TaskContext) -> Iterator[bool]:
 
 HardnessClassification = Task(
     name="hardness_classification",
-    embodiment=FRANKA_PANDA_GSMINI,
-    sensors=gsmini_pair(),
     cameras=(
         CameraSpec(
             prim_path="/World/Camera",
@@ -58,14 +54,6 @@ HardnessClassification = Task(
             intrinsics=PinholeIntrinsics(
                 focal_length=2.5, focus_distance=1.0, horizontal_aperture=3.6
             ),
-        ),
-        # Authored in the robot USD; rides the wrist mount.
-        CameraSpec(
-            prim_path="/World/Robot/WristCamera/Camera",
-            role="wrist",
-            width=480,
-            height=270,
-            mount="/World/Robot/WristCamera",
         ),
     ),
     actors=(
@@ -107,5 +95,4 @@ HardnessClassification = Task(
     ),
     expert=_TodoExpert,
     success=_todo_success,
-    required_capabilities=frozenset({"binary_close"}),
 )

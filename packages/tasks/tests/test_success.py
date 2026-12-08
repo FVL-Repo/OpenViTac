@@ -155,5 +155,77 @@ class TaskContextGateTests(unittest.TestCase):
         )
 
 
+class TaskHardwareDefaultsTests(unittest.TestCase):
+    def test_defaults_and_opt_out(self) -> None:
+        from pathlib import Path
+
+        from pxr import Usd
+
+        from openvitac_spec import (
+            FRANKA_PANDA_GSMINI,
+            FRANKA_ROBOTIQ,
+            Actor,
+            CameraSpec,
+        )
+        from openvitac_tasks import Task
+
+        rc = TASKS["roughness_classification"]
+        self.assertEqual(rc.embodiment, FRANKA_PANDA_GSMINI)
+        self.assertEqual(len(rc.sensors), 2)
+        self.assertEqual([s.sensor.kind for s in rc.sensors], ["gsmini", "gsmini"])
+        self.assertIn("wrist", [c.role for c in rc.cameras])
+
+        # Explicit empty sensors stays empty
+        no_sensor = Task(
+            name="plain",
+            cameras=(CameraSpec("/World/Camera", "head", 32, 24),),
+            actors=(
+                Actor(
+                    "plate.usda",
+                    "/World/plate",
+                    authority="physx",
+                    dynamic=False,
+                ),
+            ),
+            instruction="test",
+            expert=rc.expert,
+            success=rc.success,
+            sensors=(),
+        )
+        self.assertEqual(no_sensor.sensors, ())
+        self.assertEqual([c.role for c in no_sensor.cameras], ["head", "wrist"])
+
+        # Switching embodiment and sensor kind
+        neote_rc = rc.with_embodiment(FRANKA_PANDA_GSMINI, sensor_kind="neote")
+        self.assertEqual(
+            [s.sensor.kind for s in neote_rc.sensors], ["neote", "neote"]
+        )
+        robotiq_rc = rc.with_embodiment(FRANKA_ROBOTIQ)
+        self.assertEqual(robotiq_rc.embodiment, FRANKA_ROBOTIQ)
+        self.assertEqual(
+            [s.sensor.kind for s in robotiq_rc.sensors], ["xense_ws", "xense_ws"]
+        )
+
+        # GearAssembly sensors resolve to real prims inside franka_robotiq.usda
+        ga = TASKS["gear_assembly"]
+        self.assertEqual(ga.embodiment, FRANKA_ROBOTIQ)
+        self.assertEqual(
+            [s.sensor.kind for s in ga.sensors], ["xense_ws", "xense_ws"]
+        )
+        usd_path = (
+            Path(__file__).resolve().parents[3]
+            / "assets/embodiment/franka_robotiq.usda"
+        )
+        stage = Usd.Stage.Open(str(usd_path))
+        root_path = str(stage.GetDefaultPrim().GetPath())
+        for binding in ga.sensors:
+            for p in (binding.case_prim_path, binding.gelpad_prim_path):
+                rel = p.removeprefix("/World/Robot")
+                self.assertTrue(
+                    stage.GetPrimAtPath(f"{root_path}{rel}").IsValid(),
+                    f"missing prim {root_path}{rel} in franka_robotiq.usda",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

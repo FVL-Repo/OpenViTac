@@ -7,13 +7,11 @@ import random
 from collections.abc import Callable, Iterator
 
 from openvitac_spec import (
-    FRANKA_PANDA_GSMINI,
     Actor,
     ActorPose,
     CameraSpec,
     PinholeIntrinsics,
     ToolGeometry,
-    gsmini_pair,
 )
 
 from ..base import EpisodeRandomization, Task
@@ -445,8 +443,6 @@ def _randomize(task: Task, seed: int) -> EpisodeRandomization:
 
 InsertUsb = Task(
     name="insert_USB",
-    embodiment=FRANKA_PANDA_GSMINI,
-    sensors=gsmini_pair(streams=("rgb", "depth", "marker_rgb")),
     cameras=(
         CameraSpec(
             prim_path="/World/Camera",
@@ -458,14 +454,6 @@ InsertUsb = Task(
             intrinsics=PinholeIntrinsics(
                 focal_length=1.6, focus_distance=1.0, horizontal_aperture=2.4
             ),
-        ),
-        # Authored in the robot USD; rides the wrist mount.
-        CameraSpec(
-            prim_path="/World/Robot/WristCamera/Camera",
-            role="wrist",
-            width=480,
-            height=270,
-            mount="/World/Robot/WristCamera",
         ),
     ),
     actors=(
@@ -481,6 +469,5 @@ InsertUsb = Task(
     # RETRACT -> DONE.  Each Action carries the EE pose and gripper target;
     # success is a per-tick generator and the first True stops the rollout.
     expert=_UsbPolicy,
-    required_capabilities=frozenset({"binary_close"}),
     randomizer=_randomize,
 )

@@ -18,6 +18,7 @@ machine without a simulator) still loads.
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -71,6 +72,9 @@ class ToolGeometry:
     # Contract ``close_gap_at``: which limit ``close_gap_m`` was measured at,
     # ``"lower"`` (the default, every prismatic jaw here) or ``"upper"``.
     closed_at_upper: bool = False
+    # Optional uniformly spaced gap table over ``finger_q`` (for linkages whose
+    # pad gap is nonlinear in joint command).
+    pad_gap_samples: tuple[float, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.ee_link:
@@ -88,6 +92,35 @@ class ToolGeometry:
         norm = math.sqrt(sum(c * c for c in self.pad_normal_in_ee))
         if abs(norm - 1.0) > 1e-6:
             raise ValueError(f"pad_normal_in_ee must be unit, |n| = {norm}")
+        if self.pad_gap_samples:
+            samples = self.pad_gap_samples
+            if len(samples) < 2:
+                raise ValueError("pad_gap_samples must have at least 2 entries")
+            if any(not math.isfinite(v) or v < 0.0 for v in samples):
+                raise ValueError("pad_gap_samples entries must be finite and >= 0")
+            if self.closed_at_upper:
+                if any(a <= b for a, b in itertools.pairwise(samples)):
+                    raise ValueError(
+                        "pad_gap_samples must strictly decrease when closed_at_upper"
+                    )
+                closed_sample, open_sample = samples[-1], samples[0]
+            else:
+                if any(a >= b for a, b in itertools.pairwise(samples)):
+                    raise ValueError(
+                        "pad_gap_samples must strictly increase when closed at lower"
+                    )
+                closed_sample, open_sample = samples[0], samples[-1]
+            if abs(closed_sample - self.pad_gap_closed) > 1e-5:
+                raise ValueError(
+                    f"pad_gap_samples closed endpoint {closed_sample} disagrees with "
+                    f"pad_gap_closed {self.pad_gap_closed}"
+                )
+            expected_open = self.pad_gap_closed + self.finger_count * self.open_travel
+            if abs(open_sample - expected_open) > 1e-5:
+                raise ValueError(
+                    f"pad_gap_samples open endpoint {open_sample} disagrees with "
+                    f"expected open gap {expected_open}"
+                )
 
     @property
     def q_closed(self) -> float:
@@ -106,12 +139,43 @@ class ToolGeometry:
 
     def pad_gap(self, q: float) -> float:
         """Pad-face gap in metres with every finger commanded to ``q``."""
-        return self.pad_gap_closed + self.pad_gap_per_travel * (q - self.q_closed)
+        if not self.pad_gap_samples:
+            return self.pad_gap_closed + self.pad_gap_per_travel * (q - self.q_closed)
+        samples = self.pad_gap_samples
+        q_lo, q_hi = self.finger_q
+        dq = (q_hi - q_lo) / (len(samples) - 1)
+        u = (q - q_lo) / dq
+        i = min(max(math.floor(u), 0), len(samples) - 2)
+        t = u - i
+        return samples[i] + t * (samples[i + 1] - samples[i])
 
     def finger_command_for_gap(self, gap: float) -> float:
         """Inverse of :meth:`pad_gap`: command putting the pad faces ``gap`` apart."""
-        q = self.q_closed + (gap - self.pad_gap_closed) / self.pad_gap_per_travel
-        return min(max(q, self.finger_q[0]), self.finger_q[1])
+        if not self.pad_gap_samples:
+            q = self.q_closed + (gap - self.pad_gap_closed) / self.pad_gap_per_travel
+            return min(max(q, self.finger_q[0]), self.finger_q[1])
+        samples = self.pad_gap_samples
+        q_lo, q_hi = self.finger_q
+        dq = (q_hi - q_lo) / (len(samples) - 1)
+        if self.closed_at_upper:
+            if gap >= samples[0]:
+                return q_lo
+            if gap <= samples[-1]:
+                return q_hi
+            for i in range(len(samples) - 1):
+                if samples[i] >= gap >= samples[i + 1]:
+                    t = (gap - samples[i]) / (samples[i + 1] - samples[i])
+                    return min(max(q_lo + (i + t) * dq, q_lo), q_hi)
+            return q_hi
+        if gap <= samples[0]:
+            return q_lo
+        if gap >= samples[-1]:
+            return q_hi
+        for i in range(len(samples) - 1):
+            if samples[i] <= gap <= samples[i + 1]:
+                t = (gap - samples[i]) / (samples[i + 1] - samples[i])
+                return min(max(q_lo + (i + t) * dq, q_lo), q_hi)
+        return q_hi
 
 
 def _quat_xyzw(q: Any) -> tuple[float, float, float, float]:
@@ -273,6 +337,10 @@ def read_tool_geometry(usd_path: str | Path, *, ee_link: str) -> ToolGeometry:
     closed_at = str(contract.get("close_gap_at", "lower")).lower()
     if closed_at not in ("lower", "upper"):
         raise ValueError(f"{path}: close_gap_at must be 'lower' or 'upper'")
+    raw_table = contract.get("pad_gap_table_m")
+    pad_gap_samples = (
+        tuple(float(v) for v in raw_table) if raw_table is not None else ()
+    )
     return ToolGeometry(
         ee_link=ee_link,
         center_in_ee=(float(center[0]), float(center[1]), float(center[2])),
@@ -283,4 +351,5 @@ def read_tool_geometry(usd_path: str | Path, *, ee_link: str) -> ToolGeometry:
         finger_count=len(joint_names),
         finger_q=last,
         closed_at_upper=closed_at == "upper",
+        pad_gap_samples=pad_gap_samples,
     )

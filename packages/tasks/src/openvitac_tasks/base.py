@@ -19,8 +19,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from typing import cast
 
 from openvitac_spec import (
+    FRANKA_PANDA_GSMINI,
     Actor,
     ActorPose,
     CameraSpec,
@@ -30,6 +32,10 @@ from openvitac_spec import (
     LightSpec,
     SceneSpec,
     SensorBinding,
+    SensorKind,
+    StreamKind,
+    default_sensors_for,
+    wrist_camera_for,
 )
 
 from .expert import (
@@ -89,21 +95,25 @@ class EpisodeRandomization:
         return {**self.metadata, **self.expert_params}
 
 
+_AUTO_SENSORS: tuple[SensorBinding, ...] = (cast(SensorBinding, object()),)
+
+
 @dataclass(frozen=True)
 class Task:
     """One task's nominal spec, registered in ``openvitac_tasks.TASKS`` by name."""
 
     name: str
-    embodiment: EmbodimentSpec
-    sensors: tuple[SensorBinding, ...]
     cameras: tuple[CameraSpec, ...]  # every entry is recorded, keyed by ``role``
     actors: tuple[Actor, ...]  # includes the infrastructure plate explicitly
     instruction: str
     expert: Callable[[Task], ExpertPolicy]
     success: SuccessFn
+    embodiment: EmbodimentSpec = FRANKA_PANDA_GSMINI
+    sensors: tuple[SensorBinding, ...] = _AUTO_SENSORS
+    wrist_camera: bool = True
     light: LightSpec = field(default_factory=LightSpec)
     joints: tuple[Joint, ...] = ()  # mechanism links between actors
-    required_capabilities: frozenset[GripperCapability] = frozenset()
+    required_capabilities: frozenset[GripperCapability] = frozenset({"binary_close"})
     joint_pos: dict[str, float] | None = None  # None = embodiment default
     settle_steps: int = 20  # pre-rollout physics steps; 0 = legacy no-settle
     randomizer: Callable[[Task, int], EpisodeRandomization] | None = field(
@@ -116,6 +126,54 @@ class Task:
                 f"task {self.name!r} settle_steps must be non-negative, "
                 f"got {self.settle_steps}"
             )
+        if self.sensors is _AUTO_SENSORS:
+            object.__setattr__(
+                self, "sensors", default_sensors_for(self.embodiment)
+            )
+        if self.wrist_camera and not any(c.role == "wrist" for c in self.cameras):
+            wrist = wrist_camera_for(self.embodiment)
+            if wrist is not None:
+                object.__setattr__(self, "cameras", (*self.cameras, wrist))
+
+    def with_embodiment(
+        self,
+        embodiment: EmbodimentSpec,
+        *,
+        sensor_kind: SensorKind | None = None,
+        streams: tuple[StreamKind, ...] | None = None,
+    ) -> Task:
+        """Return a copy of this task bound to another embodiment or sensor kind."""
+        if not self.sensors and sensor_kind is None:
+            new_sensors: tuple[SensorBinding, ...] = ()
+        else:
+            effective_streams: tuple[StreamKind, ...] = (
+                streams
+                if streams is not None
+                else (
+                    self.sensors[0].streams
+                    if self.sensors
+                    else ("rgb", "depth", "marker_rgb")
+                )
+            )
+            new_sensors = default_sensors_for(
+                embodiment, sensor_kind=sensor_kind, streams=effective_streams
+            )
+        new_cameras: list[CameraSpec] = []
+        for cam in self.cameras:
+            if cam.role == "wrist" and cam.mount is not None:
+                remapped = wrist_camera_for(
+                    embodiment, width=cam.width, height=cam.height
+                )
+                if remapped is not None:
+                    new_cameras.append(remapped)
+            else:
+                new_cameras.append(cam)
+        return replace(
+            self,
+            embodiment=embodiment,
+            sensors=new_sensors,
+            cameras=tuple(new_cameras),
+        )
 
     def scene_spec(self) -> SceneSpec:
         """Scene content for ``sim.Scene``; run params (steps/dt) stay with the cli."""

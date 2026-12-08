@@ -11,12 +11,10 @@ import random
 from collections.abc import Iterator
 
 from openvitac_spec import (
-    FRANKA_PANDA_GSMINI,
     Actor,
     ActorPose,
     CameraSpec,
     PinholeIntrinsics,
-    gsmini_pair,
 )
 
 from ..base import EpisodeRandomization, Task
@@ -260,8 +258,6 @@ def _success(ctx: TaskContext) -> Iterator[bool]:
 
 RoughnessGuidedRegrasp = Task(
     name="roughness_guided_regrasp",
-    embodiment=FRANKA_PANDA_GSMINI,
-    sensors=gsmini_pair(streams=("rgb", "depth", "marker_rgb")),
     cameras=(
         CameraSpec(
             prim_path="/World/Camera",
@@ -273,14 +269,6 @@ RoughnessGuidedRegrasp = Task(
             intrinsics=PinholeIntrinsics(
                 focal_length=2.5, focus_distance=1.0, horizontal_aperture=3.6
             ),
-        ),
-        # Authored in the robot USD; rides the wrist mount.
-        CameraSpec(
-            prim_path="/World/Robot/WristCamera/Camera",
-            role="wrist",
-            width=480,
-            height=270,
-            mount="/World/Robot/WristCamera",
         ),
     ),
     actors=(
@@ -294,5 +282,4 @@ RoughnessGuidedRegrasp = Task(
     expert=_RegraspPolicy,
     success=_success,
     randomizer=_randomize,
-    required_capabilities=frozenset({"binary_close"}),
 )

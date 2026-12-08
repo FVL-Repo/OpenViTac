@@ -43,6 +43,22 @@ class CameraSpec:
     data_types: tuple[str, ...] = ("rgb",)
 
 
+def wrist_camera_for(
+    embodiment: EmbodimentSpec, *, width: int = 480, height: int = 270
+) -> CameraSpec | None:
+    """Default wrist camera spec resolved from ``embodiment.camera_mounts``."""
+    mount = embodiment.camera_mounts.get("wrist")
+    if mount is None:
+        return None
+    return CameraSpec(
+        prim_path=f"{mount}/Camera",
+        role="wrist",
+        width=width,
+        height=height,
+        mount=mount,
+    )
+
+
 @dataclass(frozen=True)
 class DepthCameraCfg:
     """An authored tactile depth camera; the sim reuses its prim (``spawn=None``)."""

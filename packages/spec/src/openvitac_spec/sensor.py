@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from .types import IDENTITY_TRANSFORM, PadKey, Transform
+
+if TYPE_CHECKING:
+    from .embodiment import EmbodimentSpec
 
 type SensorKind = Literal["gsmini", "xense_ws", "neote"]
 type StreamKind = Literal["rgb", "depth", "marker_rgb"]
@@ -206,8 +209,14 @@ def xense_pair(
         _binding(
             pad_key=side,
             sensor=XenseWSSensor(),
-            case_prim=f"/World/Robot/root_joint/XenseWS_{side}",
-            gelpad_prim=f"/World/Robot/XenseWS_gelpad_{side}",
+            case_prim=(
+                "/World/Robot/panda_hand/Robotiq_2F_85/Robotiq_2F_85/"
+                f"{side}_inner_finger/Bracket_{side}/XenseWS_{side}"
+            ),
+            gelpad_prim=(
+                "/World/Robot/panda_hand/Robotiq_2F_85/Robotiq_2F_85/"
+                f"{side}_inner_finger/Bracket_{side}/XenseWS_{side}/body/gelpad"
+            ),
             mount=MountSpec(
                 mount_id=f"xense_{side}",
                 joint_offsets={"panda_joint7": -math.pi / 4.0},
@@ -217,3 +226,27 @@ def xense_pair(
         )
         for side in ("left", "right")
     )
+
+
+def default_sensors_for(
+    embodiment: EmbodimentSpec,
+    *,
+    sensor_kind: SensorKind | None = None,
+    streams: tuple[StreamKind, ...] = _DEFAULT_STREAMS,
+) -> tuple[SensorBinding, ...]:
+    """Resolve default sensor bindings for ``embodiment``."""
+    if embodiment.name == "franka_panda_gsmini":
+        if sensor_kind in (None, "gsmini"):
+            return gsmini_pair(streams=streams)
+        if sensor_kind == "neote":
+            return neote_pair(streams=streams)
+        raise ValueError(
+            f"embodiment {embodiment.name!r} does not support sensor {sensor_kind!r}"
+        )
+    if embodiment.name == "franka_robotiq":
+        if sensor_kind in (None, "xense_ws"):
+            return xense_pair(streams=streams)
+        raise ValueError(
+            f"embodiment {embodiment.name!r} does not support sensor {sensor_kind!r}"
+        )
+    raise ValueError(f"unknown embodiment {embodiment.name!r} for default sensors")

@@ -27,6 +27,7 @@ from .scene import (
     PrismaticJoint,
     RevoluteJoint,
     SceneSpec,
+    wrist_camera_for,
 )
 from .sensor import (
     GsMiniSensor,
@@ -38,6 +39,7 @@ from .sensor import (
     SettleProtocol,
     StreamKind,
     XenseWSSensor,
+    default_sensors_for,
     gsmini_pair,
     neote_pair,
     xense_pair,
@@ -94,8 +96,10 @@ __all__ = [
     "Transform",
     "Vec3",
     "XenseWSSensor",
+    "default_sensors_for",
     "gsmini_pair",
     "neote_pair",
     "read_tool_geometry",
+    "wrist_camera_for",
     "xense_pair",
 ]
