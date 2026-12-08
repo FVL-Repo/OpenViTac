@@ -12,6 +12,8 @@ import copy
 from typing import cast
 
 import isaaclab.sim as sim_utils
+import numpy as np
+import numpy.typing as npt
 import torch
 from isaaclab.actuators import ActuatorBaseCfg, ImplicitActuatorCfg
 from isaaclab.assets import Articulation, ArticulationCfg
@@ -268,6 +270,20 @@ class RobotArm:
         joint_ids = self._resolve_gripper_joints()
         values = self.robot.data.joint_pos.torch[0, joint_ids]
         return float(values.mean().item())
+
+    def arm_joint_pos(self) -> npt.NDArray[np.float32]:
+        """Current arm joint positions in ``embodiment.arm.arm_joints`` order."""
+        self._resolve()
+        values = (
+            self.robot.data.joint_pos.torch[0, self._arm_joint_ids]
+            .cpu()
+            .numpy()
+        )
+        return np.asarray(values, dtype=np.float32)
+
+    def state_qpos(self) -> npt.NDArray[np.float32]:
+        """Canonical 8-D joint state ``[*arm_joints, gripper_qpos]``."""
+        return np.append(self.arm_joint_pos(), np.float32(self.gripper_joint_pos()))
 
     @property
     def last_target(self) -> torch.Tensor:

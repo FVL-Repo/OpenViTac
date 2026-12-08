@@ -148,89 +148,58 @@ class OpenSceneTests(unittest.TestCase):
         self.assertEqual(scene.events, ["close"])
 
 
-class CollectCloseTests(unittest.TestCase):
-    def _run(
-        self,
-        record,
-        render,
-        *,
-        steps: int,
-        no_video: bool,
-    ) -> tuple[list[str], Exception | None]:
-        events: list[str] = []
-        scene = _FakeScene(events)
+class CollectRunnerLifecycleTests(unittest.TestCase):
+    def test_collect_defaults_to_expert_and_single_layout(self) -> None:
+        captured: dict[str, Any] = {}
 
-        def fake_record(
-            _task,
-            _scene,
-            _cfg,
-            episode,
-            _steps,
-            _seed,
-            _expert,
-            **_kwargs,
-        ):
-            events.append("record")
-            Path(episode).write_bytes(b"episode")
-            return record()
+        class _FakeRunner:
+            def __init__(self, task, _sim_cfg, **kwargs) -> None:
+                captured["task"] = task
+                captured["kwargs"] = kwargs
 
-        def fake_render(*_args):
-            events.append("render")
-            render()
+            def run_batch(self, **kwargs):
+                captured["batch"] = kwargs
+                return []
 
         with (
             tempfile.TemporaryDirectory() as directory,
             mock.patch.object(collect_module, "tee_output", contextlib.nullcontext),
             mock.patch.object(collect_module.sim, "launch", _fake_launch),
-            mock.patch.object(collect_module, "_seed_run", lambda seed: seed),
-            mock.patch.object(
-                collect_module, "_open_scene", return_value=(scene, None)
-            ),
-            mock.patch.object(collect_module, "_record", fake_record),
-            mock.patch.object(collect_module, "render_video", fake_render),
+            mock.patch.object(collect_module, "EpisodeRunner", _FakeRunner),
         ):
-            error: Exception | None = None
-            try:
-                collect(
-                    "insert_USB",
-                    out=Path(directory),
-                    steps=steps,
-                    no_video=no_video,
-                )
-            except Exception as exc:
-                error = exc
-        return events, error
+            collect("insert_USB", out=Path(directory), steps=10, no_video=True)
+        self.assertTrue(captured["kwargs"]["evaluate_success"])
+        self.assertEqual(captured["batch"]["seeds"], [0])
+        self.assertTrue(captured["batch"]["single_layout"])
+        self.assertTrue(captured["batch"]["record_hdf5"])
 
-    def test_close_runs_after_video_rendering(self) -> None:
-        events, error = self._run(
-            lambda: (3, 1),
-            lambda: None,
-            steps=4,
-            no_video=False,
-        )
-        self.assertIsNone(error)
-        self.assertEqual(events, ["record", "render", "close"])
+    def test_collect_multi_seed_batch_layout_and_idle(self) -> None:
+        captured: dict[str, Any] = {}
 
-    def test_close_runs_when_recording_fails(self) -> None:
-        def fail() -> tuple[int, int]:
-            raise RuntimeError("writer failed")
+        class _FakeRunner:
+            def __init__(self, task, _sim_cfg, **kwargs) -> None:
+                captured["kwargs"] = kwargs
 
-        events, error = self._run(fail, lambda: None, steps=4, no_video=True)
-        self.assertIsInstance(error, RuntimeError)
-        self.assertEqual(events, ["record", "close"])
+            def run_batch(self, **kwargs):
+                captured["batch"] = kwargs
+                return []
 
-    def test_close_runs_when_video_rendering_fails(self) -> None:
-        def fail() -> None:
-            raise RuntimeError("ffmpeg failed")
-
-        events, error = self._run(
-            lambda: (3, 1),
-            fail,
-            steps=4,
-            no_video=False,
-        )
-        self.assertIsInstance(error, RuntimeError)
-        self.assertEqual(events, ["record", "render", "close"])
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(collect_module, "tee_output", contextlib.nullcontext),
+            mock.patch.object(collect_module.sim, "launch", _fake_launch),
+            mock.patch.object(collect_module, "EpisodeRunner", _FakeRunner),
+        ):
+            collect(
+                "insert_USB",
+                out=Path(directory),
+                seeds="0..2",
+                idle=True,
+                no_video=True,
+            )
+        self.assertFalse(captured["kwargs"]["evaluate_success"])
+        self.assertEqual(captured["batch"]["seeds"], [0, 1, 2])
+        self.assertFalse(captured["batch"]["single_layout"])
 
 
 if __name__ == "__main__":

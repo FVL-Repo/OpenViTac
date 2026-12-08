@@ -7,5 +7,6 @@ import cyclopts
 # command's docstring when it is resolved.
 main = cyclopts.App()
 main.command("openvitac_cli.commands.collect:collect")
+main.command("openvitac_cli.commands.eval:eval_cmd", name="eval")
 main.command("openvitac_cli.commands.sample_seeds:sample_seeds")
 main.command("openvitac_cli.commands.tasks:tasks")

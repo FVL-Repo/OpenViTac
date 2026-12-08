@@ -14,6 +14,13 @@ from ._lazy import __getattr__ as __getattr__
 from .app import launch
 from .assets import asset, assets_root
 from .authority import require_tactile_worker
+from .env import (
+    Env,
+    EnvObservation,
+    EnvTask,
+    StepResult,
+    prepare_episode_scene,
+)
 from .sensors import (
     AttachmentBody,
     GripperKind,
@@ -66,6 +73,9 @@ __all__ = [
     "CameraSpec",
     "DepthCameraCfg",
     "EmbodimentSpec",
+    "Env",
+    "EnvObservation",
+    "EnvTask",
     "FixedJoint",
     "GripperCapability",
     "GripperKind",
@@ -88,6 +98,7 @@ __all__ = [
     "SensorVariant",
     "SettleProtocol",
     "StepLimitExceeded",
+    "StepResult",
     "XenseWSCfg",
     "XenseWSSensor",
     "assemble_robot",
@@ -95,6 +106,7 @@ __all__ = [
     "assets_root",
     "create_joint",
     "launch",
+    "prepare_episode_scene",
     "require_tactile_worker",
     "spawn_articulation",
     "spawn_camera",

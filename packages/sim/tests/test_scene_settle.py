@@ -136,9 +136,12 @@ class SceneSettleTests(unittest.TestCase):
 
 
 class _FakeBridge:
-    def __init__(self, events: list[str]) -> None:
+    def __init__(
+        self, events: list[str], *, latest_observation: object = None
+    ) -> None:
         self.events = events
         self.reset_kwargs: dict[str, object] = {}
+        self.latest_observation = latest_observation
 
     def start(self) -> None:
         self.events.append("start")
@@ -188,6 +191,17 @@ class TactileStartTests(unittest.TestCase):
     def test_start_tactile_requires_settle(self) -> None:
         with self.assertRaises(RuntimeError):
             self._scene([], settled=False).start_tactile()
+
+    def test_start_tactile_populates_initial_tactile_state(self) -> None:
+        events: list[str] = []
+        sentinel = object()
+        scene = self._scene(events)
+        scene._tactile_bridge = cast(
+            Any, _FakeBridge(events, latest_observation=sentinel)
+        )
+        scene._tactile_sensors = cast(Any, {})
+        scene.start_tactile()
+        self.assertIs(scene._tactile_state, sentinel)
 
 
 class SceneStepGuardTests(unittest.TestCase):

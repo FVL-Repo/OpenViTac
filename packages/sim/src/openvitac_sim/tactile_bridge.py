@@ -467,6 +467,11 @@ class TactileBridge:
         return MappingProxyType(self._pad_surfaces)
 
     @property
+    def latest_observation(self) -> TactileObservation | None:
+        """Latest tactile observation decoded from the worker (including reset t0)."""
+        return self._last_observation
+
+    @property
     def pad_handles(self) -> Mapping[str, PadHandle]:
         return MappingProxyType(self._pad_handles)
 
@@ -697,8 +702,12 @@ class TactileBridge:
                 surfaces_by_handle[handle] = surface
         self._pad_surfaces = surfaces
         self._pad_surfaces_by_handle = surfaces_by_handle
-        self._last_state = None
-        self._last_observation = None
+        latest_fn = getattr(runtime, "latest", None)
+        initial = latest_fn() if callable(latest_fn) else None
+        self._last_state = initial
+        self._last_observation = (
+            self._to_observation(initial) if initial is not None else None
+        )
         return ack
 
     def stage_finger(

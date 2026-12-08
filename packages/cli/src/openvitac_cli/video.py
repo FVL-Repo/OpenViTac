@@ -10,13 +10,16 @@ from __future__ import annotations
 import contextlib
 import itertools
 import subprocess
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Self
 
 import imageio_ffmpeg
 import numpy as np
 import numpy.typing as npt
 
 from openvitac_data import Frame, Hdf5EpisodeReader
+from openvitac_tactile.observation import TactileObservation
 
 
 def _even(value: int) -> int:
@@ -35,7 +38,7 @@ def _resize(
 
 
 def _layout(
-    images: dict[str, npt.NDArray[np.uint8]], roles: list[str]
+    images: Mapping[str, npt.NDArray[np.uint8]], roles: Sequence[str]
 ) -> npt.NDArray[np.uint8]:
     """Place all camera streams left to right, aligned to a common height."""
     target_height = _even(max(images[role].shape[0] for role in roles))
@@ -53,6 +56,19 @@ _BENCHMARK_MARKER_WIDTH = 180
 _BENCHMARK_MARKER_HEIGHT = 135
 
 
+def _resize_marker_image(
+    raw_image: npt.NDArray[np.uint8] | None, width: int, height: int
+) -> npt.NDArray[np.uint8] | None:
+    if raw_image is None:
+        return None
+    image = np.asarray(raw_image)
+    if image.ndim == 4:
+        image = image[0]
+    if image.ndim != 3 or image.shape[2] != 3 or image.size == 0:
+        return None
+    return _resize(image.astype(np.uint8, copy=False), height, width)
+
+
 def _marker_panel(
     frame: Frame, side: str, width: int, height: int
 ) -> npt.NDArray[np.uint8] | None:
@@ -62,12 +78,55 @@ def _marker_panel(
     pad = frame.tactile.get(side)
     if pad is None or pad.marker_rgb is None:
         return None
-    image = np.asarray(pad.marker_rgb)
-    if image.ndim == 4:
-        image = image[0]
-    if image.ndim != 3 or image.shape[2] != 3 or image.size == 0:
-        return None
-    return _resize(image.astype(np.uint8, copy=False), height, width)
+    return _resize_marker_image(pad.marker_rgb, width, height)
+
+
+def layout_images(
+    images: Mapping[str, npt.NDArray[np.uint8]],
+    roles: Sequence[str],
+    *,
+    marker_left: npt.NDArray[np.uint8] | None = None,
+    marker_right: npt.NDArray[np.uint8] | None = None,
+) -> npt.NDArray[np.uint8]:
+    """Compose camera and optional tactile marker panels into one RGB frame."""
+    left_panel = _resize_marker_image(
+        marker_left, _BENCHMARK_MARKER_WIDTH, _BENCHMARK_MARKER_HEIGHT
+    )
+    right_panel = _resize_marker_image(
+        marker_right, _BENCHMARK_MARKER_WIDTH, _BENCHMARK_MARKER_HEIGHT
+    )
+    if (
+        "head" not in images
+        or "wrist" not in images
+        or left_panel is None
+        or right_panel is None
+    ):
+        return _layout(images, roles)
+    canvas = np.zeros((_BENCHMARK_HEIGHT, _BENCHMARK_WIDTH, 3), dtype=np.uint8)
+    canvas[:, :480] = _resize(images["head"], 270, 480)
+    canvas[:, 480:960] = _resize(images["wrist"], 270, 480)
+    canvas[:135, 960:1140] = left_panel
+    canvas[135:270, 960:1140] = right_panel
+    return canvas
+
+
+def layout_tactile_markers(
+    tactile: TactileObservation | None,
+) -> tuple[npt.NDArray[np.uint8] | None, npt.NDArray[np.uint8] | None]:
+    """Select displayable tactile images from a live ``TactileObservation``."""
+    if tactile is None:
+        return None, None
+    for stream in (
+        tactile.tactile_marker_rgb,
+        tactile.tactile_gel_particle,
+        tactile.tactile_force_field_img,
+        tactile.tactile_rgb,
+    ):
+        left = stream.get("left")
+        right = stream.get("right")
+        if left is not None and right is not None:
+            return left, right
+    return None, None
 
 
 def _layout_frame(
@@ -79,28 +138,105 @@ def _layout_frame(
     then left/right marker panels at 180x135 stacked in a 180x270 column.
     Episodes without both marker streams keep the generic side-by-side layout.
     """
-    images = frame.images
-    marker_left = _marker_panel(
-        frame, "left", _BENCHMARK_MARKER_WIDTH, _BENCHMARK_MARKER_HEIGHT
+    return layout_images(
+        frame.images,
+        roles,
+        marker_left=_marker_panel(
+            frame, "left", _BENCHMARK_MARKER_WIDTH, _BENCHMARK_MARKER_HEIGHT
+        ),
+        marker_right=_marker_panel(
+            frame, "right", _BENCHMARK_MARKER_WIDTH, _BENCHMARK_MARKER_HEIGHT
+        ),
     )
-    marker_right = _marker_panel(
-        frame, "right", _BENCHMARK_MARKER_WIDTH, _BENCHMARK_MARKER_HEIGHT
-    )
-    if (
-        "head" not in images
-        or "wrist" not in images
-        or marker_left is None
-        or marker_right is None
-    ):
-        return _layout(images, roles)
-    canvas = np.zeros(
-        (_BENCHMARK_HEIGHT, _BENCHMARK_WIDTH, 3), dtype=np.uint8
-    )
-    canvas[:, :480] = _resize(images["head"], 270, 480)
-    canvas[:, 480:960] = _resize(images["wrist"], 270, 480)
-    canvas[:135, 960:1140] = marker_left
-    canvas[135:270, 960:1140] = marker_right
-    return canvas
+
+
+class VideoStreamWriter:
+    """Incrementally encode RGB frames directly to MP4 via ``ffmpeg``."""
+
+    def __init__(self, video: Path, *, fps: int) -> None:
+        if fps <= 0:
+            raise ValueError(f"fps must be positive, got {fps}")
+        self._video = Path(video)
+        self._fps = int(fps)
+        self._process: subprocess.Popen[bytes] | None = None
+        self._frame_count = 0
+        self._closed = False
+
+    @property
+    def frame_count(self) -> int:
+        return self._frame_count
+
+    def _start(self, width: int, height: int) -> None:
+        self._video.parent.mkdir(parents=True, exist_ok=True)
+        command = [
+            imageio_ffmpeg.get_ffmpeg_exe(),
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-s",
+            f"{width}x{height}",
+            "-r",
+            str(self._fps),
+            "-i",
+            "-",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-r",
+            str(self._fps),
+            str(self._video),
+        ]
+        self._process = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+
+    def append_frame(self, rgb: npt.NDArray[np.uint8]) -> None:
+        if self._closed:
+            raise RuntimeError("VideoStreamWriter is closed")
+        frame = np.ascontiguousarray(rgb, dtype=np.uint8)
+        height, width = frame.shape[:2]
+        if self._process is None:
+            self._start(width, height)
+        assert self._process is not None and self._process.stdin is not None
+        self._process.stdin.write(frame.tobytes())
+        self._frame_count += 1
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        process = self._process
+        self._process = None
+        if process is None:
+            return
+        stdin = process.stdin
+        stderr = process.stderr
+        assert stdin is not None and stderr is not None
+        try:
+            with contextlib.suppress(OSError, ValueError):
+                stdin.close()
+            error = stderr.read()
+            returncode = process.wait()
+        except BaseException:
+            _stop_process(process)
+            raise
+        if returncode != 0:
+            raise RuntimeError(
+                f"ffmpeg failed with exit code {returncode}: "
+                f"{error.decode(errors='replace')}"
+            )
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
 
 
 def _recorded_fps(episode: Path, timestamps_us: npt.NDArray[np.int64] | None) -> int:

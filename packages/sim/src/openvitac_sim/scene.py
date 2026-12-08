@@ -640,7 +640,14 @@ class Scene:
         )
         if tactile is not None and tactile.enabled:
             _require_supported_render_streams(spec, tactile)
+        if SimulationContext.instance() is not None:
+            raise RuntimeError(
+                "An active SimulationContext already exists; close the previous "
+                "Scene before constructing a new one"
+            )
+        sim_utils.create_new_stage()
         self._sim = SimulationContext(sim_cfg)
+        self._closed = False
         self._dt = sim_cfg.dt
         self._cameras: dict[str, Camera] = {}
         self._rigids: dict[str, RigidObject] = {}
@@ -684,63 +691,71 @@ class Scene:
         self._aperture_camera_local: dict[str, npt.NDArray[np.float64]] = {}
         self._aperture_pads: dict[str, Any] = {}
         self._body_index_cache: dict[tuple[str, ...], list[int]] = {}
-        if tactile is not None and tactile.enabled:
-            self._tactile_bridge = TactileBridge(
-                tactile, run_id=f"scene_{id(self):x}", group_id="0"
+        try:
+            if tactile is not None and tactile.enabled:
+                self._tactile_bridge = TactileBridge(
+                    tactile, run_id=f"scene_{id(self):x}", group_id="0"
+                )
+            spawn_light(_light_cfg(spec.light))
+            # The task's pose overrides the embodiment's key by key: the gripper
+            # opening (and anything else a task leaves out) stays the embodiment's.
+            joint_pos = resolve_joint_pos(spec.embodiment, spec.joint_pos)
+            for binding in spec.sensors:
+                for joint_name, offset in binding.mount.joint_offsets.items():
+                    joint_pos[joint_name] = joint_pos.get(joint_name, 0.0) + offset
+            self._arm = assemble_robot(
+                spec.embodiment, spec.robot_prim_path, joint_pos
             )
-        spawn_light(_light_cfg(spec.light))
-        # The task's pose overrides the embodiment's key by key: the gripper
-        # opening (and anything else a task leaves out) stays the embodiment's.
-        joint_pos = resolve_joint_pos(spec.embodiment, spec.joint_pos)
-        for binding in spec.sensors:
-            for joint_name, offset in binding.mount.joint_offsets.items():
-                joint_pos[joint_name] = joint_pos.get(joint_name, 0.0) + offset
-        self._arm = assemble_robot(spec.embodiment, spec.robot_prim_path, joint_pos)
-        self._arm_handle = SceneArm(self)
-        if spec.embodiment.gripper.kind == "robotiq_85":
-            # The XenseWS tactile adapters ride the inner fingers ~85 mm off the
-            # tool axis.  They are sensor mounts, not jaw geometry, and on a plain
-            # grasp they sweep a standing object aside before the pads can close.
-            disable_named_collisions(spec.robot_prim_path, prefix="xense")
-        for actor in spec.actors:
-            if not actor.dynamic:
-                if actor.authority != "physx":
-                    raise ValueError(
-                        f"static actor {actor.prim_path!r} must use physx authority"
+            self._arm_handle = SceneArm(self)
+            if spec.embodiment.gripper.kind == "robotiq_85":
+                # The XenseWS tactile adapters ride the inner fingers ~85 mm off the
+                # tool axis.  They are sensor mounts, not jaw geometry, and on a plain
+                # grasp they sweep a standing object aside before the pads can close.
+                disable_named_collisions(spec.robot_prim_path, prefix="xense")
+            for actor in spec.actors:
+                if not actor.dynamic:
+                    if actor.authority != "physx":
+                        raise ValueError(
+                            f"static actor {actor.prim_path!r} must use physx authority"
+                        )
+                    spawn_static(
+                        asset(actor.usd), actor.prim_path, actor.pos, actor.rot
                     )
-                spawn_static(asset(actor.usd), actor.prim_path, actor.pos, actor.rot)
-                continue
-            kinematic = actor.authority == "uipc"
-            rigid = spawn_rigid(
-                asset(actor.usd),
-                actor.prim_path,
-                actor.pos,
-                actor.rot,
-                kinematic=kinematic,
-                density=actor.density,
-            )
-            self._rigids[actor.prim_path] = rigid
-            if kinematic:
-                self._uipc_proxies[actor.prim_path.rsplit("/", 1)[-1]] = rigid
-        for joint in spec.joints:
-            create_joint(joint)
-        for cam_spec in spec.cameras:
-            cam_cfg = _camera_cfg(cam_spec, self._dt)
-            self._cameras[cam_cfg.prim_path] = spawn_camera(cam_cfg)
-        if tactile is not None and tactile.enabled:
-            self._build_tactile_sensors()
-        # PhysX contact reporting on the gripper's finger pad bodies (the robot spawns
-        # with activate_contact_sensors); feeds the shared gripper_contact query.
-        # The stub marks the base class abstract; the factory __new__ dispatches to
-        # the PhysX backend at runtime.
-        self._contact = cast(Any, ContactSensor)(
-            ContactSensorCfg(
-                prim_path=(
-                    f"{spec.robot_prim_path}"
-                    f"/({'|'.join(self._arm.embodiment.gripper.contact_bodies)})"
+                    continue
+                kinematic = actor.authority == "uipc"
+                rigid = spawn_rigid(
+                    asset(actor.usd),
+                    actor.prim_path,
+                    actor.pos,
+                    actor.rot,
+                    kinematic=kinematic,
+                    density=actor.density,
+                )
+                self._rigids[actor.prim_path] = rigid
+                if kinematic:
+                    self._uipc_proxies[actor.prim_path.rsplit("/", 1)[-1]] = rigid
+            for joint in spec.joints:
+                create_joint(joint)
+            for cam_spec in spec.cameras:
+                cam_cfg = _camera_cfg(cam_spec, self._dt)
+                self._cameras[cam_cfg.prim_path] = spawn_camera(cam_cfg)
+            if tactile is not None and tactile.enabled:
+                self._build_tactile_sensors()
+            # PhysX contact reporting on the gripper's finger pad bodies (the robot
+            # spawns with activate_contact_sensors); feeds the shared gripper_contact
+            # query. The stub marks the base class abstract; the factory __new__
+            # dispatches to the PhysX backend at runtime.
+            self._contact = cast(Any, ContactSensor)(
+                ContactSensorCfg(
+                    prim_path=(
+                        f"{spec.robot_prim_path}"
+                        f"/({'|'.join(self._arm.embodiment.gripper.contact_bodies)})"
+                    )
                 )
             )
-        )
+        except BaseException:
+            self.close()
+            raise
 
     def _build_tactile_sensors(self) -> None:
         """Construct and attach each registered sensor before the scene resets."""
@@ -981,6 +996,20 @@ class Scene:
         # so this cannot regress an observed sequence.
         self._physics_steps_total = 0
         self._tactile_started = True
+        initial_obs = getattr(self._tactile_bridge, "latest_observation", None)
+        if initial_obs is not None:
+            self._tactile_state = initial_obs
+            if self._uipc_proxies:
+                self._sync_uipc_proxies()
+                self._update_actors()
+            if getattr(self, "_tactile_sensors", None):
+                body_names, body_rows = self._read_body_rows()
+                if self._sensor_requires.objects:
+                    self._refresh_physx_objects()
+                snap = self._build_tick_snapshot(
+                    body_names, body_rows, step_index=0
+                )
+                self._observe_tactile_sensors(snap)
 
     def _tactile_attachment_frames(self) -> dict[str, npt.NDArray[np.float64]]:
         """World <- body transforms for each configured pad attachment."""
@@ -1379,11 +1408,21 @@ class Scene:
         return steps
 
     def close(self) -> None:
-        """Stop the tactile worker (if any); idempotent and optional."""
-        if self._tactile_bridge is not None:
+        """Stop the tactile worker and tear down the simulation context; idempotent."""
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
+        if getattr(self, "_tactile_bridge", None) is not None:
+            assert self._tactile_bridge is not None
             self._tactile_bridge.close()
             self._tactile_bridge = None
             self._tactile_started = False
+        sim_ctx = getattr(self, "_sim", None)
+        if sim_ctx is not None:
+            self._sim = cast(Any, None)
+            if not sim_ctx.get_setting("/isaaclab/has_gui"):
+                sim_ctx.stop()
+            sim_ctx.clear_instance()
 
     def set_logger(self, logger: logging.LoggerAdapter[logging.Logger]) -> None:
         """Bind the run-scoped logger exposed to task experts/success checks."""
@@ -1688,6 +1727,59 @@ class SceneArm:
             torch.Tensor, quat_t / quat_t.norm(dim=-1, keepdim=True)
         )
         arm.set_arm_target(arm.ik_to(pos_t, quat_t))
+
+    def arm_joint_pos(self) -> npt.NDArray[np.float32]:
+        """Current arm joint positions in ``embodiment.arm.arm_joints`` order."""
+        return self._scene._arm.arm_joint_pos()
+
+    def state_qpos(self) -> npt.NDArray[np.float32]:
+        """Canonical 8-D joint state ``[*arm_joints, gripper_qpos]``."""
+        return self._scene._arm.state_qpos()
+
+    def set_arm_joint_target(
+        self, qpos: Sequence[float] | npt.NDArray[np.floating[Any]]
+    ) -> None:
+        """Stage target joint positions for the arm joints."""
+        arr = np.asarray(qpos, dtype=np.float32).reshape(-1)
+        expected = len(self._scene.embodiment.arm.arm_joints)
+        if arr.shape != (expected,):
+            raise ValueError(
+                f"arm joint target must have length {expected}, got {arr.shape}"
+            )
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("arm joint target contains non-finite values")
+        arm = self._scene._arm
+        tensor = torch.as_tensor(
+            arr, dtype=torch.float32, device=arm.robot.device
+        ).unsqueeze(0)
+        arm.set_arm_target(tensor)
+
+    def set_joint_target(
+        self, qpos: Sequence[float] | npt.NDArray[np.floating[Any]]
+    ) -> None:
+        """Stage a canonical 8-D ``[*arm, gripper]`` or full-articulation target."""
+        arr = np.asarray(qpos, dtype=np.float32).reshape(-1)
+        if arr.ndim != 1 or not np.all(np.isfinite(arr)):
+            raise ValueError("joint target must be a finite 1-D vector")
+        arm = self._scene._arm
+        arm_count = len(self._scene.embodiment.arm.arm_joints)
+        full_count = len(self.joint_names)
+        if len(arr) == arm_count + 1:
+            self.set_arm_joint_target(arr[:arm_count])
+            raw_gripper = float(arr[arm_count])
+        elif len(arr) == full_count:
+            arm._resolve()
+            gripper_ids = arm._resolve_gripper_joints()
+            self.set_arm_joint_target(arr[arm._arm_joint_ids])
+            raw_gripper = float(np.mean(arr[gripper_ids]))
+        else:
+            raise ValueError(
+                f"joint target length must be {arm_count + 1} (canonical) or "
+                f"{full_count} (full), got {len(arr)}"
+            )
+        low = min(self.gripper.open_qpos, self.gripper.close_qpos)
+        high = max(self.gripper.open_qpos, self.gripper.close_qpos)
+        self.gripper.set_target(float(np.clip(raw_gripper, low, high)))
 
     def joint_pos(self) -> npt.NDArray[np.floating[Any]]:
         """Current joint positions in the articulation's joint order."""

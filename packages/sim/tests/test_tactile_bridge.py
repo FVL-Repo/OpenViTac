@@ -260,14 +260,19 @@ class _CaptureRuntime:
         self,
         ack: dict[str, Any] | None = None,
         state: TactileState | None = None,
+        initial_state: TactileState | None = None,
     ) -> None:
         self.requests: list[dict[str, Any]] = []
         self.ack = ack if ack is not None else {"status": "ready"}
         self.state = state
+        self.initial_state = initial_state
 
     def reset(self, request: dict[str, Any]) -> dict[str, Any]:
         self.requests.append(request)
         return self.ack
+
+    def latest(self) -> TactileState | None:
+        return self.initial_state
 
     def exchange(
         self, sample: FingerSample, *, wait: bool = False
@@ -482,6 +487,40 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(
             bridge.pad_surfaces_by_name["tactile_left"].name, "tactile_left"
         )
+
+    def test_reset_populates_latest_observation_from_initial_state(self) -> None:
+        state = TactileState(
+            seq=2,
+            finger_seq=0,
+            physx_step=0,
+            timestamp_us=0,
+            object_T=np.zeros((MAX_OBJECTS, 4, 4), dtype=np.float64),
+            object_pose=np.zeros((MAX_OBJECTS, 7), dtype=np.float64),
+            object_valid=np.zeros((MAX_OBJECTS,), dtype=np.bool_),
+            n_objects=0,
+            pad_vertices=np.zeros((MAX_PADS, MAX_PAD_VERTS, 3), dtype=np.float32),
+            pad_n_vertices=np.array([2, 2, 0, 0], dtype=np.int32),
+            pad_contact_gradient=np.zeros((MAX_PADS, 4), dtype=np.float64),
+            pad_force=np.zeros((MAX_PADS, 3), dtype=np.float64),
+            pad_force_kind=np.zeros((MAX_PADS,), dtype=np.uint8),
+            pad_tracking_error_mm=np.zeros((MAX_PADS,), dtype=np.float64),
+            pad_stale=np.zeros((MAX_PADS,), dtype=np.bool_),
+            pad_valid=np.array([True, True, False, False], dtype=np.bool_),
+        )
+        state.pad_vertices[0, :2] = [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0]]
+        state.pad_vertices[1, :2] = [[0.1, 0.0, 0.0], [0.11, 0.0, 0.0]]
+        capture = _CaptureRuntime(initial_state=state)
+        cfg = tactile_cfg_from_sensor(_sensor())
+        bridge = TactileBridge(
+            cfg, run_id="initial_state", runtime=cast(TactileRuntime, capture)
+        )
+        frames = {pad.name: np.eye(4) for pad in cfg.pads}
+        bridge.reset(pad_frames=frames)
+        obs = bridge.latest_observation
+        assert obs is not None
+        self.assertEqual(obs.physx_step, 0)
+        self.assertEqual(obs.pads["left"].n_vertices, 2)
+        self.assertEqual(obs.pads["right"].n_vertices, 2)
 
     def test_handle_reads_after_exchange(self) -> None:
         object_T = np.eye(4, dtype=np.float64)

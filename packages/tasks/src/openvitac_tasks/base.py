@@ -17,9 +17,9 @@ mention a sensor variant.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from openvitac_spec import (
     FRANKA_PANDA_GSMINI,
@@ -38,11 +38,13 @@ from openvitac_spec import (
     wrist_camera_for,
 )
 
-from .expert import (
-    ExpertPolicy,
-    SuccessFn,
-    TaskLogger,
-)
+if TYPE_CHECKING:
+    from .expert import (
+        ExpertPolicy,
+        ExpertWorld,
+        SuccessFn,
+        TaskLogger,
+    )
 
 
 @dataclass(frozen=True)
@@ -218,3 +220,12 @@ class Task:
                 len(randomization.expert_params),
             )
         return randomization
+
+    def success_iter(self, world: ExpertWorld) -> Iterator[bool]:
+        """Bind a fresh per-episode success verdict iterator against ``world``."""
+        from .context import context_for
+
+        verdicts = self.success(context_for(world, self))
+        if not isinstance(verdicts, Iterator):
+            raise TypeError("per-tick success must return an Iterator[bool]")
+        return verdicts
