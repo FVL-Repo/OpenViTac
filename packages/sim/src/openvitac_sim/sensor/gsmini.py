@@ -20,7 +20,6 @@ a pure function of recorded state.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,7 +31,6 @@ from PIL import Image, ImageDraw, ImageFilter
 
 from openvitac_spec.sensor import SensorBinding, StreamKind
 
-from ..assets import assets_root
 from ..imaging.height import (
     height_field,
     normals_from_height,
@@ -45,7 +43,7 @@ from ..imaging.objects import ObjectSurface, object_depth
 from ..imaging.surface import BoolArray, FloatArray, _project
 from ..imaging.types import TactileSensorImages
 from ..mesh_io import load_usd_surface
-from ..optical import OpticalBackend, build_optical_backend
+from ..optical import OpticalBackend, build_optical_backend, resolve_taxim_calib_dir
 from .base import (
     ContactObject,
     Handles,
@@ -189,30 +187,8 @@ class GsMiniOptics:
         return self.left_seed if side == "left" else self.right_seed
 
     def taxim_calib_dir(self) -> Path | None:
-        """Resolve the Taxim calibration directory, or ``None`` if absent.
-
-        ``OPENVITAC_TAXIM_ASSET_DIR`` may point either at a directory
-        containing ``gelsight_mini/640x480`` / ``gelsight_mini/calibs/640x480``
-        or directly at the calib directory itself (the staged tree uses
-        ``calibs``).
-        """
-        env_dir = os.environ.get("OPENVITAC_TAXIM_ASSET_DIR")
-        if env_dir:
-            env_root = Path(env_dir)
-            candidates = (
-                env_root,
-                env_root / "gelsight_mini" / "640x480",
-                env_root / "gelsight_mini" / "calibs" / "640x480",
-                env_root / "Sensors" / "GelSight_Mini" / "calibs" / "640x480",
-            )
-        else:
-            candidates = (
-                assets_root() / "tactile" / "taxim" / "gelsight_mini" / "640x480",
-            )
-        for candidate in candidates:
-            if (candidate / "params.json").is_file():
-                return candidate
-        return None
+        """Resolve the Taxim calibration directory, or ``None`` if absent."""
+        return resolve_taxim_calib_dir()
 
     def aperture(
         self,
@@ -814,6 +790,10 @@ class BoundGsMiniSensor:
     camera: CameraId | None
     finger_body: BodyId
     soft_body: SoftBodyHandle
+
+    @property
+    def camera_from_pad(self) -> NDArray[np.floating[Any]]:
+        return self.visual.camera_from_pad
 
     def aperture_mask(self) -> NDArray[np.bool_]:
         return self.backend.aperture_mask()

@@ -62,6 +62,16 @@ def Xform "XenseWS_right"
             {
                 rel material:binding = </XenseWS_right/Looks/Gel>
             }
+
+            def Camera "Camera"
+            {
+                float2 clippingRange = (0.024, 0.034)
+                float focalLength = 20
+                float horizontalAperture = 14
+                float verticalAperture = 23.5
+                matrix4d xformOp:transform = ( (0, -1, 0, 0), (-1, 0, 0, 0), (0, 0, -1, 0), (0, 0, -0.026, 1) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+            }
         }
 
         def Cube "pad_proxy" (

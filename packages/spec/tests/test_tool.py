@@ -65,6 +65,7 @@ class ShippedAssetTests(unittest.TestCase):
 
 
 _ROBOTIQ = Path(__file__).resolve().parents[3] / "assets/embodiment/franka_robotiq.usda"
+_XENSE = Path(__file__).resolve().parents[3] / "assets/embodiment/franka_xense.usda"
 
 
 class ShippedRobotiqAssetTests(unittest.TestCase):
@@ -72,7 +73,13 @@ class ShippedRobotiqAssetTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.tool = read_tool_geometry(_ROBOTIQ, ee_link="panda_link8")
+        cls.tool = read_tool_geometry(_ROBOTIQ, ee_link="panda_hand")
+
+    def test_pad_normal_is_the_closing_axis(self) -> None:
+        for got, want in zip(
+            self.tool.pad_normal_in_ee, (0.0, -1.0, 0.0), strict=True
+        ):
+            self.assertAlmostEqual(got, want, places=4)
 
     def test_reads_48_degree_table_and_checkpoints(self) -> None:
         self.assertEqual(len(self.tool.pad_gap_samples), 48)
@@ -92,6 +99,26 @@ class ShippedRobotiqAssetTests(unittest.TestCase):
             self.assertAlmostEqual(self.tool.pad_gap(q), gap, delta=1e-6)
         self.assertEqual(self.tool.finger_command_for_gap(-1.0), self.tool.q_closed)
         self.assertEqual(self.tool.finger_command_for_gap(1.0), self.tool.q_open)
+
+
+class ShippedXenseAssetTests(unittest.TestCase):
+    """The Panda + XenseWS asset's declared grasp geometry."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tool = read_tool_geometry(_XENSE, ee_link="panda_hand")
+
+    def test_pad_midpoint_and_close_law(self) -> None:
+        self.assertAlmostEqual(self.tool.center_in_ee[2], 0.127022, places=5)
+        self.assertAlmostEqual(self.tool.pad_gap_closed, 0.0111276, places=7)
+        self.assertAlmostEqual(self.tool.open_travel, 0.04, places=8)
+        self.assertFalse(self.tool.closed_at_upper)
+
+    def test_pad_normal_is_the_closing_axis(self) -> None:
+        for got, want in zip(
+            self.tool.pad_normal_in_ee, (0.0, -1.0, 0.0), strict=True
+        ):
+            self.assertAlmostEqual(got, want, places=4)
 
 
 class GeometryValidationTests(unittest.TestCase):

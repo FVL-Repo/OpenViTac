@@ -149,16 +149,28 @@ FRANKA_PANDA_GSMINI = EmbodimentSpec(
     camera_mounts={"wrist": "/World/Robot/WristCamera"},
 )
 
-_RPANDA_ARM = ArmSpec(
-    kind="franka_panda",
-    ee_link="panda_link8",
-    arm_joints=tuple(f"panda_joint{i}" for i in range(1, 8)),
-    actuator_profile="franka_high_pd",
+FRANKA_XENSE = EmbodimentSpec(
+    name="franka_xense",
+    arm=_PANDA_ARM,
+    gripper=_PANDA_PARALLEL,
+    asset=RobotAssetRef("embodiment/franka_xense.usda"),
+    default_joint_pos={
+        "panda_joint1": 0.0,
+        "panda_joint2": 0.0,
+        "panda_joint3": 0.0,
+        "panda_joint4": -2.46,
+        "panda_joint5": 0.0,
+        "panda_joint6": 2.5,
+        "panda_joint7": 0.741,
+        "panda_finger_joint1": 0.039,
+        "panda_finger_joint2": 0.039,
+    },
+    camera_mounts={"wrist": "/World/Robot/WristCamera"},
 )
 
 FRANKA_ROBOTIQ = EmbodimentSpec(
     name="franka_robotiq",
-    arm=_RPANDA_ARM,
+    arm=_PANDA_ARM,
     gripper=_ROBOTIQ_85,
     asset=RobotAssetRef("embodiment/franka_robotiq.usda"),
     default_joint_pos={

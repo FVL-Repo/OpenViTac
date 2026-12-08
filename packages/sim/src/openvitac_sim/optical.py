@@ -10,12 +10,14 @@ composed exactly as before (``tactile_rgb * marker_mask / 255``).
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Protocol
 
 import numpy as np
 import numpy.typing as npt
 
+from .assets import assets_root
 from .imaging.surface import FloatArray
 from .imaging.types import MarkerSource, TactileSensorImages
 
@@ -73,6 +75,7 @@ class TaximOptical:
         torch: Any,
         *,
         height_gain: float = 1.0,
+        rest_background_rgb: npt.NDArray[np.uint8] | None = None,
     ) -> None:
         self._visual = visual
         self._taxim = taxim
@@ -93,8 +96,10 @@ class TaximOptical:
         # Keep the old sensor's low-frequency shading, but smooth away the
         # sharp calibration structure.  At rest raw == zero_render, so the
         # corrected image returns to this low-passed zero-height background.
+        from torchvision.transforms import InterpolationMode
         from torchvision.transforms.functional import (
             gaussian_blur,
+            resize,
         )
 
         zero_255 = self._zero_render * 255.0
@@ -104,6 +109,18 @@ class TaximOptical:
             sigma=[4.0, 4.0],
         )[0]
         self._flat_bg = (blurred_255 / 255.0).detach()
+        if rest_background_rgb is not None:
+            image = torch.as_tensor(
+                np.asarray(rest_background_rgb, dtype=np.float32),
+                device=taxim.device,
+            ).permute(2, 0, 1)
+            if tuple(image.shape[-2:]) != (image_height, image_width):
+                image = resize(
+                    image,
+                    [image_height, image_width],
+                    interpolation=InterpolationMode.BILINEAR,
+                )
+            self._flat_bg = (image / 255.0).clamp(0.0, 1.0).detach()
 
     @property
     def rest_background_image(self) -> Any:
@@ -123,6 +140,7 @@ class TaximOptical:
         visual: VisualSource,
         device: str = "cuda",
         height_gain: float = 1.0,
+        rest_background_rgb: npt.NDArray[np.uint8] | None = None,
     ) -> TaximOptical:
         required = ("params.json", "polycalib.npz", "gelmap.npy", "dataPack.npz")
         missing = [name for name in required if not (calib_dir / name).is_file()]
@@ -152,7 +170,13 @@ class TaximOptical:
         except Exception as exc:
             raise RuntimeError(f"failed to initialize Taxim from {calib_dir}") from exc
 
-        return cls(visual=visual, taxim=taxim, torch=torch, height_gain=height_gain)
+        return cls(
+            visual=visual,
+            taxim=taxim,
+            torch=torch,
+            height_gain=height_gain,
+            rest_background_rgb=rest_background_rgb,
+        )
 
     @property
     def image_size(self) -> tuple[int, int]:
@@ -198,6 +222,32 @@ class TaximOptical:
         )
 
 
+def resolve_taxim_calib_dir() -> Path | None:
+    """Resolve the Taxim calibration directory, or ``None`` if absent.
+
+    ``OPENVITAC_TAXIM_ASSET_DIR`` may point either at a directory containing
+    ``gelsight_mini/640x480`` / ``gelsight_mini/calibs/640x480`` or directly at
+    the calib directory itself.
+    """
+    env_dir = os.environ.get("OPENVITAC_TAXIM_ASSET_DIR")
+    if env_dir:
+        env_root = Path(env_dir)
+        candidates = (
+            env_root,
+            env_root / "gelsight_mini" / "640x480",
+            env_root / "gelsight_mini" / "calibs" / "640x480",
+            env_root / "Sensors" / "GelSight_Mini" / "calibs" / "640x480",
+        )
+    else:
+        candidates = (
+            assets_root() / "tactile" / "taxim" / "gelsight_mini" / "640x480",
+        )
+    for candidate in candidates:
+        if (candidate / "params.json").is_file():
+            return candidate
+    return None
+
+
 def build_optical_backend(
     *,
     backend: str,
@@ -205,6 +255,7 @@ def build_optical_backend(
     calib_dir: Path | None = None,
     device: str = "cuda",
     height_gain: float = 1.0,
+    rest_background_rgb: npt.NDArray[np.uint8] | None = None,
 ) -> OpticalBackend:
     if backend == "procedural":
         return ProceduralOptical(visual)
@@ -219,5 +270,6 @@ def build_optical_backend(
             visual=visual,
             device=device,
             height_gain=height_gain,
+            rest_background_rgb=rest_background_rgb,
         )
     raise ValueError(f"unknown optical backend {backend!r}")

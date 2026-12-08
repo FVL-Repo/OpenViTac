@@ -8,7 +8,6 @@ robot (the old ``gripper_kind`` coupling is gone).
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
@@ -33,6 +32,22 @@ _STREAM_KINDS: frozenset[StreamKind] = frozenset(
     {"rgb", "depth", "marker_rgb", "gel_particle", "force_field", "force_field_img"}
 )
 _DEFAULT_STREAMS: tuple[StreamKind, ...] = ("rgb", "depth", "marker_rgb")
+_NEOTE_DEFAULT_STREAMS: tuple[StreamKind, ...] = (
+    "rgb",
+    "depth",
+    "gel_particle",
+    "force_field",
+    "force_field_img",
+)
+
+
+def default_streams_for_sensor(kind: SensorKind) -> tuple[StreamKind, ...]:
+    """Return the default output streams for ``kind``."""
+    if kind == "neote":
+        return _NEOTE_DEFAULT_STREAMS
+    if kind in ("gsmini", "xense_ws"):
+        return _DEFAULT_STREAMS
+    raise ValueError(f"unknown sensor kind {kind!r}")
 
 
 @dataclass(frozen=True)
@@ -185,7 +200,7 @@ def gsmini_pair(
 
 
 def neote_pair(
-    *, streams: tuple[StreamKind, ...] = _DEFAULT_STREAMS
+    *, streams: tuple[StreamKind, ...] = _NEOTE_DEFAULT_STREAMS
 ) -> tuple[SensorBinding, ...]:
     """The standard Neote left/right pair (same case/gelpad layout as GsMini)."""
 
@@ -205,14 +220,34 @@ def neote_pair(
     )
 
 
-def xense_pair(
+def panda_xense_pair(
     *, streams: tuple[StreamKind, ...] = _DEFAULT_STREAMS
 ) -> tuple[SensorBinding, ...]:
-    """The standard XenseWS left/right pair on the Robotiq mount.
+    """The XenseWS left/right pair on the Panda parallel gripper."""
 
-    The old ``align_wrist`` offset (-45 deg on panda_joint7) is data here, not a
-    sensor-side robot switch.
-    """
+    return tuple(
+        _binding(
+            pad_key=side,
+            sensor=XenseWSSensor(),
+            case_prim=f"/World/Robot/XenseWS_{side}",
+            gelpad_prim=f"/World/Robot/panda_{side}finger/XenseWS_gelpad_{side}",
+            mount=MountSpec(
+                mount_id=f"panda_xense_{side}",
+                camera_prim=(
+                    f"/World/Robot/panda_{side}finger/XenseWS_gelpad_{side}/Camera"
+                ),
+                attach_radius_m=0.0008,
+            ),
+            streams=streams,
+        )
+        for side in ("left", "right")
+    )
+
+
+def robotiq_xense_pair(
+    *, streams: tuple[StreamKind, ...] = _DEFAULT_STREAMS
+) -> tuple[SensorBinding, ...]:
+    """The standard XenseWS left/right pair on the Robotiq mount."""
 
     return tuple(
         _binding(
@@ -228,7 +263,11 @@ def xense_pair(
             ),
             mount=MountSpec(
                 mount_id=f"xense_{side}",
-                joint_offsets={"panda_joint7": -math.pi / 4.0},
+                camera_prim=(
+                    "/World/Robot/panda_hand/Robotiq_2F_85/Robotiq_2F_85/"
+                    f"{side}_inner_finger/Bracket_{side}/XenseWS_{side}"
+                    "/body/gelpad/Camera"
+                ),
                 attach_radius_m=0.0008,
             ),
             streams=streams,
@@ -237,24 +276,49 @@ def xense_pair(
     )
 
 
+xense_pair = robotiq_xense_pair
+
+
 def default_sensors_for(
     embodiment: EmbodimentSpec,
     *,
     sensor_kind: SensorKind | None = None,
-    streams: tuple[StreamKind, ...] = _DEFAULT_STREAMS,
+    streams: tuple[StreamKind, ...] | None = None,
 ) -> tuple[SensorBinding, ...]:
     """Resolve default sensor bindings for ``embodiment``."""
     if embodiment.name == "franka_panda_gsmini":
         if sensor_kind in (None, "gsmini"):
-            return gsmini_pair(streams=streams)
+            resolved = (
+                default_streams_for_sensor("gsmini") if streams is None else streams
+            )
+            return gsmini_pair(streams=resolved)
         if sensor_kind == "neote":
-            return neote_pair(streams=streams)
+            resolved = (
+                default_streams_for_sensor("neote") if streams is None else streams
+            )
+            return neote_pair(streams=resolved)
+        raise ValueError(
+            f"embodiment {embodiment.name!r} does not support sensor {sensor_kind!r}"
+        )
+    if embodiment.name == "franka_xense":
+        if sensor_kind in (None, "xense_ws"):
+            resolved = (
+                default_streams_for_sensor("xense_ws")
+                if streams is None
+                else streams
+            )
+            return panda_xense_pair(streams=resolved)
         raise ValueError(
             f"embodiment {embodiment.name!r} does not support sensor {sensor_kind!r}"
         )
     if embodiment.name == "franka_robotiq":
         if sensor_kind in (None, "xense_ws"):
-            return xense_pair(streams=streams)
+            resolved = (
+                default_streams_for_sensor("xense_ws")
+                if streams is None
+                else streams
+            )
+            return robotiq_xense_pair(streams=resolved)
         raise ValueError(
             f"embodiment {embodiment.name!r} does not support sensor {sensor_kind!r}"
         )

@@ -258,5 +258,71 @@ over "panda" (
             quatf physics:localRot0 = (1, 0, 0, 0)
             quatf physics:localRot1 = (1, 0, 0, 0)
         }
+
+        def PhysicsFixedJoint "wrist_camera" (
+            active = true
+            instanceable = false
+            kind = ""
+        )
+        {
+            rel physics:body0 = </panda/panda_hand>
+            rel physics:body1 = </panda/WristCamera>
+            float physics:breakForce = 3.4028233e30
+            float physics:breakTorque = 3.4028233e30
+            uniform bool physics:excludeFromArticulation = 0
+            bool physics:jointEnabled = 1
+            point3f physics:localPos0 = (6.1747324e-10, -8.808347e-10, -1.110223e-16)
+            point3f physics:localPos1 = (0.09358327, 0.09245222, 0.08740536)
+            quatf physics:localRot0 = (1, -3.51006e-18, 3.276206e-18, -6.4181377e-10)
+            quatf physics:localRot1 = (-1.451128e-17, -0.54206693, 0.8403353, 6.0424075e-17)
+        }
+    }
+
+    def "WristCamera" (
+        active = true
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysxRigidBodyAPI"]
+        delete payload = @./WristCamera.usda@
+        prepend payload = @./WristCamera.usd@
+    )
+    {
+        bool physics:kinematicEnabled = 0
+        bool physics:rigidBodyEnabled = 1
+        float3 xformOp:rotateXYZ = (0, 0, 159.35109)
+        float3 xformOp:scale = (1, 1, 1)
+        double3 xformOp:translate = (0.20817375707697683, 0.053511678010775304, 0.8385946361287533)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+
+        over "Camera" (
+            active = true
+        )
+        {
+            float focalLength = 1.5
+            float horizontalAperture = 3
+            custom uniform vector3d omni:kit:centerOfInterest = (0, 0, -0.09635269111793528)
+            token visibility = "invisible"
+            quatf xformOp:orient = (0.21458794, -0.028251039, -0.1274322, 0.96794367)
+            float3 xformOp:scale = (1, 1, 1)
+            double3 xformOp:translate = (0.07644610010979583, 0.05320889805378959, 0.02467079308763187)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+        }
+
+        over "mesh" (
+            active = true
+        )
+        {
+            over "ID3"
+            {
+                quatf xformOp:orient = (0.69143337, 0.69143337, -0.14805377, 0.14805377)
+                float3 xformOp:scale = (1, 1, 1)
+                double3 xformOp:translate = (0.08150490673909691, -0.004190792149953215, -0.10014695814105136)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+            }
+        }
+
+        over "Looks" (
+            active = true
+        )
+        {
+        }
     }
 }

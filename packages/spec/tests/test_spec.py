@@ -13,6 +13,7 @@ from typing import Any, cast
 from openvitac_spec import (
     FRANKA_PANDA_GSMINI,
     FRANKA_ROBOTIQ,
+    FRANKA_XENSE,
     Actor,
     CameraSpec,
     EmbodimentSpec,
@@ -26,8 +27,12 @@ from openvitac_spec import (
     SensorBinding,
     Vec3,
     XenseWSSensor,
+    default_sensors_for,
+    default_streams_for_sensor,
     gsmini_pair,
     neote_pair,
+    panda_xense_pair,
+    robotiq_xense_pair,
     xense_pair,
 )
 
@@ -92,11 +97,11 @@ def _front_binding(
 
 class SpecConstructionTests(unittest.TestCase):
     def test_embodiment_presets_are_monolithic(self) -> None:
-        for embodiment in (FRANKA_PANDA_GSMINI, FRANKA_ROBOTIQ):
+        for embodiment in (FRANKA_PANDA_GSMINI, FRANKA_XENSE, FRANKA_ROBOTIQ):
             self.assertEqual(embodiment.asset.assembly, "monolithic")
             self.assertEqual(len(embodiment.gripper.contact_bodies), 2)
             self.assertTrue(embodiment.arm.arm_joints)
-            self.assertEqual(embodiment.arm.ee_link.startswith("panda_"), True)
+            self.assertEqual(embodiment.arm.ee_link, "panda_hand")
             self.assertEqual(embodiment.gripper.capabilities, frozenset(
                 embodiment.gripper.capabilities
             ))
@@ -153,22 +158,75 @@ class SpecConstructionTests(unittest.TestCase):
         self.assertEqual(binding.pad_key, "front")
         self.assertEqual(binding.mount.joint_offsets, {})
         self.assertEqual(
-            [b.pad_key for b in xense_pair()], ["left", "right"]
+            [b.pad_key for b in panda_xense_pair()], ["left", "right"]
         )
+        self.assertEqual(
+            [b.pad_key for b in robotiq_xense_pair()], ["left", "right"]
+        )
+        self.assertEqual(robotiq_xense_pair(), xense_pair())
+        for pair in (panda_xense_pair(), robotiq_xense_pair()):
+            self.assertEqual(pair[0].mount.joint_offsets, {})
+            self.assertIsNotNone(pair[0].mount.camera_prim)
+            self.assertIsNotNone(pair[1].mount.camera_prim)
 
     def test_sensor_binding_and_helpers_default_to_all_streams(self) -> None:
         expected = ("rgb", "depth", "marker_rgb")
+        neote_expected = (
+            "rgb",
+            "depth",
+            "gel_particle",
+            "force_field",
+            "force_field_img",
+        )
         self.assertEqual(_front_binding().streams, expected)
-        for pairs in (gsmini_pair(), neote_pair(), xense_pair()):
+        self.assertEqual(default_streams_for_sensor("gsmini"), expected)
+        self.assertEqual(default_streams_for_sensor("xense_ws"), expected)
+        self.assertEqual(default_streams_for_sensor("neote"), neote_expected)
+        for pairs in (
+            gsmini_pair(),
+            panda_xense_pair(),
+            robotiq_xense_pair(),
+            xense_pair(),
+        ):
             self.assertEqual(pairs[0].streams, expected)
             self.assertEqual(pairs[1].streams, expected)
+        for binding in neote_pair():
+            self.assertEqual(binding.streams, neote_expected)
+
+    def test_default_sensors_for_resolves_all_supported_embodiments(self) -> None:
+        self.assertEqual(
+            default_sensors_for(FRANKA_PANDA_GSMINI),
+            gsmini_pair(),
+        )
+        self.assertEqual(
+            default_sensors_for(FRANKA_PANDA_GSMINI, sensor_kind="neote"),
+            neote_pair(),
+        )
+        self.assertEqual(
+            default_sensors_for(FRANKA_XENSE),
+            panda_xense_pair(),
+        )
+        self.assertEqual(
+            default_sensors_for(FRANKA_ROBOTIQ),
+            robotiq_xense_pair(),
+        )
+        with self.assertRaises(ValueError):
+            default_sensors_for(FRANKA_XENSE, sensor_kind="gsmini")
+        with self.assertRaises(ValueError):
+            default_sensors_for(FRANKA_ROBOTIQ, sensor_kind="gsmini")
 
     def test_sensor_binding_rejects_unknown_stream_kind(self) -> None:
         with self.assertRaisesRegex(ValueError, "streams"):
             _front_binding(streams=("rgba",))
 
     def test_pair_helpers_reject_unknown_stream_kind(self) -> None:
-        for helper in (gsmini_pair, neote_pair, xense_pair):
+        for helper in (
+            gsmini_pair,
+            neote_pair,
+            panda_xense_pair,
+            robotiq_xense_pair,
+            xense_pair,
+        ):
             with self.assertRaisesRegex(ValueError, "streams"):
                 helper(streams=cast(Any, ("rgba",)))
 

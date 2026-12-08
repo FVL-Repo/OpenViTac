@@ -1,0 +1,289 @@
+#usda 1.0
+(
+    defaultPrim = "panda"
+    metersPerUnit = 1
+    upAxis = "Z"
+    timeCodesPerSecond = 60
+    customLayerData = {
+        dictionary openvitac = {
+            string contract_version = "1"
+            string sensor_kind = "xense_ws"
+            string tool_center = "/panda/tool_center"
+            string[] pad_frames = ["/panda/panda_leftfinger/XenseWS_gelpad_left", "/panda/panda_rightfinger/XenseWS_gelpad_right"]
+            float[] pad_extent_m = [0.034312, 0.02075, 0.004]
+            string[] finger_joints = ["panda_finger_joint1", "panda_finger_joint2"]
+            float open_travel_m = 0.04
+            float close_gap_m = 0.0111276
+            int[] camera_resolution = [320, 160]
+            float[] camera_clipping_m = [0.024, 0.034]
+            string camera_calib = "640x480"
+            string provenance = "ViTaForge/TacEx XenseWS; case=XSense_2, pad=xensews_pad_tensor_34p312x20p75x4mm. Case pose is the ViTaForge case->pad rigid relation (camera_centered.usda) carried onto these pad frames."
+        }
+    }
+)
+
+def PhysicsScene "physicsScene"
+{
+}
+
+over "panda" (
+    prepend references = @./panda_arm_hand/panda_arm_hand.usd@
+)
+{
+    bool physxArticulation:enabledSelfCollisions = 1
+    int physxArticulation:solverVelocityIterationCount = 1
+    # Same base yaw as the GsMini asset: the tasks place their actors in world
+    # coordinates tuned for this orientation, so an unrotated base faces the
+    # wrong way and every Cartesian target falls outside the arm's reach.
+    quatd xformOp:orient = (0.9461627006530762, 0, 0, -0.3236914277076721)
+    uniform token[] xformOpOrder = ["xformOp:orient"]
+
+    over "panda_hand"
+    {
+        def PhysicsFixedJoint "wrist_camera" (
+            active = true
+            instanceable = false
+            kind = ""
+        )
+        {
+            rel physics:body0 = </panda/panda_hand>
+            rel physics:body1 = </panda/WristCamera>
+            float physics:breakForce = 3.4028233e30
+            float physics:breakTorque = 3.4028233e30
+            uniform bool physics:excludeFromArticulation = 0
+            bool physics:jointEnabled = 1
+            point3f physics:localPos0 = (6.1747324e-10, -8.808347e-10, -1.110223e-16)
+            point3f physics:localPos1 = (0.09358327, 0.09245222, 0.08740536)
+            quatf physics:localRot0 = (1, -3.51006e-18, 3.276206e-18, -6.4181377e-10)
+            quatf physics:localRot1 = (-1.451128e-17, -0.54206693, 0.8403353, 6.0424075e-17)
+        }
+    }
+
+    over "panda_leftfinger"
+    {
+        # Gel sensor mesh rides the finger: parented here (not under ``panda``)
+        # so the visual follows the jaw instead of freezing at the authored pose.
+        # The authored ``xformOp:rotateXYZ`` is replaced by translate+orient+scale;
+        # the world pose is identical to <1e-9 m and 0 deg.
+        def "XenseWS_gelpad_left" (
+            prepend payload = @./XensePad.usd@
+        )
+        {
+            quatf xformOp:orient = (0.499999988416, 0.500000011584, -0.499999988416, 0.500000011584)
+            float3 xformOp:scale = (1, 1, 1)
+            double3 xformOp:translate = (-0.000076290414, 0.007334377779, 0.068839763966)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+
+            def Camera "Camera"
+            {
+                float2 clippingRange = (0.024, 0.034)
+                float focalLength = 20
+                float horizontalAperture = 14
+                float verticalAperture = 23.5
+                matrix4d xformOp:transform = ( (0, -1, 0, 0), (-1, 0, 0, 0), (0, 0, -1, 0), (0, 0, -0.026, 1) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+            }
+        }
+
+        def PhysicsFixedJoint "xense_left_joint"
+        {
+            rel physics:body0 = </panda/XenseWS_left>
+            rel physics:body1 = </panda/panda_leftfinger>
+            float physics:breakForce = inf
+            float physics:breakTorque = inf
+            uniform bool physics:excludeFromArticulation = 0
+            point3f physics:localPos0 = (0, 0, 0)
+            point3f physics:localPos1 = (-0.028632031, 0.032330259, 0.035985491)
+            quatf physics:localRot0 = (1, 0, 0, 0)
+            quatf physics:localRot1 = (0.0, 0.707107, 0.0, 0.707107)
+        }
+    }
+
+    over "panda_rightfinger"
+    {
+        # Gel sensor mesh rides the finger: parented here (not under ``panda``)
+        # so the visual follows the jaw instead of freezing at the authored pose.
+        # The authored ``xformOp:rotateXYZ`` is replaced by translate+orient+scale;
+        # the world pose is identical to <1e-9 m and 0 deg.
+        def "XenseWS_gelpad_right" (
+            prepend payload = @./XensePad.usd@
+        )
+        {
+            quatf xformOp:orient = (0.499999988416, -0.500000011584, 0.499999988416, 0.500000011584)
+            float3 xformOp:scale = (1, 1, 1)
+            double3 xformOp:translate = (-0.000155041428, -0.007793200571, 0.068403577175)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+
+            def Camera "Camera"
+            {
+                float2 clippingRange = (0.024, 0.034)
+                float focalLength = 20
+                float horizontalAperture = 14
+                float verticalAperture = 23.5
+                matrix4d xformOp:transform = ( (0, 1, 0, 0), (1, 0, 0, 0), (0, 0, -1, 0), (0, 0, -0.026, 1) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+            }
+        }
+
+        def PhysicsFixedJoint "xense_right_joint"
+        {
+            rel physics:body0 = </panda/XenseWS_right>
+            rel physics:body1 = </panda/panda_rightfinger>
+            float physics:breakForce = inf
+            float physics:breakTorque = inf
+            uniform bool physics:excludeFromArticulation = 0
+            point3f physics:localPos0 = (0, 0, 0)
+            point3f physics:localPos1 = (0.027862471, -0.032789082, 0.035549317)
+            quatf physics:localRot0 = (1, 0, 0, 0)
+            quatf physics:localRot1 = (0.707107, 0.0, -0.707107, 0.0)
+        }
+    }
+
+    # Case shell welded to the finger (GsMini layout): the shell carries the rigid
+    # ``pad_proxy`` that is the actual contact face; the gelpad meshes below are
+    # static reference frames for tactile and tool_center only.
+    def "XenseWS_left" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+        prepend payload = @./XenseCase.usd@
+    )
+    {
+        float physics:mass = 0.02
+        token visibility = "inherited"
+        quatf xformOp:orient = (0.65328148, -0.27059805, 0.65328148, 0.27059805)
+        float3 xformOp:scale = (0.01, 0.01, 0.01)
+        double3 xformOp:translate = (0.090615021, -0.043106899, 0.831614532)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+
+        # Rigid proxy for the soft gel pad: the ported pad mesh has no collider, so
+        # without this the fingers would close on the gel 4.5 mm short.
+        def Cube "pad_proxy" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            double size = 2
+            quatf xformOp:orient = (0.70710678, -0.70710678, 0, 0)
+            float3 xformOp:scale = (1.7156, 1.0375, 0.2)
+            double3 xformOp:translate = (3.285427282759, 2.499588252224, 2.855574020572)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+            token visibility = "invisible"
+        }
+
+        # Same as the ViTaForge source layer: the printed shell is a visual mesh
+        # (it sits inside the Panda finger), so it never collides; the contact is
+        # the rigid pad_proxy above.
+        over "body_mesh" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            bool physics:collisionEnabled = 0
+        }
+    }
+
+    def "XenseWS_right" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+        prepend payload = @./XenseCase.usd@
+    )
+    {
+        float physics:mass = 0.02
+        token visibility = "inherited"
+        quatf xformOp:orient = (-0.27059805, -0.65328148, -0.27059805, 0.65328148)
+        float3 xformOp:scale = (0.01, 0.01, 0.01)
+        double3 xformOp:translate = (0.084516335, 0.042887075, 0.832050707)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+
+        def Cube "pad_proxy" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            double size = 2
+            quatf xformOp:orient = (0, 0, 0.70710678, 0.70710678)
+            float3 xformOp:scale = (1.7156, 1.0375, 0.2)
+            double3 xformOp:translate = (3.285426036759, 2.499588318469, 2.801751118579)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+            token visibility = "invisible"
+        }
+
+        # Same as the ViTaForge source layer: the printed shell is a visual mesh
+        # (it sits inside the Panda finger), so it never collides; the contact is
+        # the rigid pad_proxy above.
+        over "body_mesh" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            bool physics:collisionEnabled = 0
+        }
+    }
+
+    def "WristCamera" (
+        active = true
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysxRigidBodyAPI"]
+        delete payload = @./WristCamera.usda@
+        prepend payload = @./WristCamera.usd@
+    )
+    {
+        bool physics:kinematicEnabled = 0
+        bool physics:rigidBodyEnabled = 1
+        float3 xformOp:rotateXYZ = (0, 0, 159.35109)
+        float3 xformOp:scale = (1, 1, 1)
+        double3 xformOp:translate = (0.20817375707697683, 0.053511678010775304, 0.8385946361287533)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+
+        over "Camera" (
+            active = true
+        )
+        {
+            float focalLength = 1.5
+            float horizontalAperture = 3
+            custom uniform vector3d omni:kit:centerOfInterest = (0, 0, -0.09635269111793528)
+            token visibility = "invisible"
+            quatf xformOp:orient = (0.21458794, -0.028251039, -0.1274322, 0.96794367)
+            float3 xformOp:scale = (1, 1, 1)
+            double3 xformOp:translate = (0.07644610010979583, 0.05320889805378959, 0.02467079308763187)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+        }
+
+        over "mesh" (
+            active = true
+        )
+        {
+            over "ID3"
+            {
+                quatf xformOp:orient = (0.69143337, 0.69143337, -0.14805377, 0.14805377)
+                float3 xformOp:scale = (1, 1, 1)
+                double3 xformOp:translate = (0.08150490673909691, -0.004190792149953215, -0.10014695814105136)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+            }
+        }
+
+        over "Looks" (
+            active = true
+        )
+        {
+        }
+    }
+
+    def Xform "tool_center"
+    {
+        double3 xformOp:translate = (0.087756000000, 0.000080000000, 0.798978000000)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Scope "Lights"
+    {
+        def DomeLight "Dome"
+        {
+            float inputs:intensity = 1200
+            color3f inputs:color = (1, 1, 1)
+        }
+
+        def DistantLight "Sun"
+        {
+            float inputs:intensity = 2500
+            color3f inputs:color = (1, 0.98, 0.95)
+            float3 xformOp:rotateXYZ = (-50, 20, 0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+    }
+
+}
+

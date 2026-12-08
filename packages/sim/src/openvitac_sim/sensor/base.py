@@ -117,6 +117,11 @@ class World(Protocol):
 class BoundSensor(Protocol):
     """A sensor calibrated against one world, ready to drive ticks."""
 
+    @property
+    def camera_from_pad(self) -> NDArray[Any]:
+        """Camera <- pad calibration used by the imaging pass."""
+        ...
+
     def sync(self, snap: TickSnapshot) -> None: ...
 
     def publish(self, snap: TickSnapshot) -> None: ...
