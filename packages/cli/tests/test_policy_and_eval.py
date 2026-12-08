@@ -18,10 +18,18 @@ import numpy as np
 import websockets.sync.server
 
 from openvitac_cli import msgpack_numpy
+from openvitac_cli import runner as runner_module
 from openvitac_cli.commands import eval as eval_module
 from openvitac_cli.commands.eval import eval_cmd
 from openvitac_cli.policy import CallablePolicy, OpenPiWebsocketPolicy, resolve_policy
-from openvitac_cli.runner import EpisodeResult, parse_seeds, resolve_task
+from openvitac_cli.runner import (
+    EpisodeResult,
+    EpisodeRunner,
+    parse_seeds,
+    resolve_task,
+)
+from openvitac_cli.video import _layout_frame, layout_images
+from openvitac_data import Frame, TactileFrame
 from openvitac_sim import EnvObservation
 from openvitac_tactile.observation import TactileObservation
 from openvitac_tasks import TASKS
@@ -102,6 +110,34 @@ class SeedAndTaskTests(unittest.TestCase):
                 "weight_classification",
                 embodiment="franka_robotiq",
                 sensor="gsmini",
+            )
+
+    def test_resolve_task_xense_and_neote_streams(self) -> None:
+        xense_by_emb = resolve_task(
+            "weight_classification", embodiment="franka_xense"
+        )
+        self.assertEqual(xense_by_emb.embodiment.name, "franka_xense")
+        self.assertEqual(xense_by_emb.sensors[0].sensor.kind, "xense_ws")
+
+        xense_by_sensor = resolve_task(
+            "weight_classification", sensor="xense_ws"
+        )
+        self.assertEqual(xense_by_sensor.embodiment.name, "franka_xense")
+        self.assertEqual(xense_by_sensor.sensors[0].sensor.kind, "xense_ws")
+
+        neote_task = resolve_task("weight_classification", sensor="neote")
+        self.assertEqual(neote_task.embodiment.name, "franka_panda_gsmini")
+        self.assertEqual(neote_task.sensors[0].sensor.kind, "neote")
+        self.assertEqual(
+            neote_task.sensors[0].streams,
+            ("rgb", "depth", "gel_particle", "force_field", "force_field_img"),
+        )
+
+        with self.assertRaises(ValueError):
+            resolve_task(
+                "weight_classification",
+                embodiment="franka_robotiq",
+                sensor="neote",
             )
 
 
@@ -294,6 +330,109 @@ class EvalCliTests(unittest.TestCase):
     def test_resolve_policy_rejects_bad_spec(self) -> None:
         with self.assertRaises(ValueError):
             resolve_policy("invalid")
+
+
+class RunnerAndVideoTests(unittest.TestCase):
+    def test_episode_runner_forwards_evaluate_success(self) -> None:
+        captured: dict[str, Any] = {}
+
+        class _DummyPolicy:
+            def reset(self, *_args: Any, **_kwargs: Any) -> None:
+                pass
+
+            def act(self, *_args: Any, **_kwargs: Any) -> None:
+                return None
+
+            def close(self) -> None:
+                pass
+
+        @contextlib.contextmanager
+        def _fake_env(*_args: Any, **kwargs: Any):
+            captured.update(kwargs)
+            yield SimpleNamespace()
+
+        runner = EpisodeRunner(
+            TASKS["weight_classification"],
+            SimpleNamespace(dt=1 / 120),
+            policy=_DummyPolicy(),
+            max_steps=10,
+            evaluate_success=False,
+        )
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(runner_module.sim, "Env", _fake_env),
+        ):
+            results = runner.run_batch(
+                seeds=[],
+                run_dir=Path(directory),
+                record_hdf5=False,
+                render_videos=False,
+            )
+        self.assertEqual(results, [])
+        self.assertIs(captured["evaluate_success"], False)
+
+    def test_layout_frame_falls_back_to_gel_particle(self) -> None:
+        def _pad(side: str, value: int) -> TactileFrame:
+            return TactileFrame(
+                side=side,
+                vertices=None,
+                n_vertices=0,
+                contact_gradient=None,
+                force=None,
+                force_kind="none",
+                contact_count=0,
+                min_sd_proxy_mm=0.0,
+                min_sd_full_mm=None,
+                tracking_error_mm=0.0,
+                seq=1,
+                age_ms=0.0,
+                stale=False,
+                valid=True,
+                marker_rgb=None,
+                gel_particle=np.full((240, 320, 3), value, dtype=np.uint8),
+            )
+
+        frame = Frame(
+            images={
+                "head": np.full((120, 160, 3), 30, dtype=np.uint8),
+                "wrist": np.full((120, 160, 3), 60, dtype=np.uint8),
+            },
+            joint_pos=np.zeros(9, dtype=np.float32),
+            joint_vel=np.zeros(9, dtype=np.float32),
+            action=np.zeros(9, dtype=np.float32),
+            tactile={"left": _pad("left", 110), "right": _pad("right", 220)},
+        )
+        rendered = _layout_frame(frame, ["head", "wrist"])
+        self.assertEqual(rendered.shape, (270, 1140, 3))
+        self.assertTrue(np.all(rendered[:135, 960:1140] == 110))
+        self.assertTrue(np.all(rendered[135:270, 960:1140] == 220))
+
+    def test_layout_images_portrait_and_landscape(self) -> None:
+        images = {
+            "head": np.full((120, 160, 3), 30, dtype=np.uint8),
+            "wrist": np.full((120, 160, 3), 60, dtype=np.uint8),
+        }
+        portrait = layout_images(
+            images,
+            ["head", "wrist"],
+            marker_left=np.full((700, 400, 3), 100, dtype=np.uint8),
+            marker_right=np.full((700, 400, 3), 200, dtype=np.uint8),
+        )
+        self.assertEqual(portrait.shape, (270, 1140, 3))
+        self.assertTrue(np.all(portrait[:56, 960:1140] == 0))
+        self.assertTrue(np.all(portrait[214:, 960:1140] == 0))
+        self.assertTrue(np.all(portrait[56:214, 960:1050] == 100))
+        self.assertTrue(np.all(portrait[56:214, 1050:1140] == 200))
+
+        landscape = layout_images(
+            images,
+            ["head", "wrist"],
+            marker_left=np.full((240, 320, 3), 70, dtype=np.uint8),
+            marker_right=np.full((240, 320, 3), 140, dtype=np.uint8),
+        )
+        self.assertEqual(landscape.shape, (270, 1140, 3))
+        self.assertTrue(np.all(landscape[:135, 960:1140] == 70))
+        self.assertTrue(np.all(landscape[135:270, 960:1140] == 140))
 
 
 if __name__ == "__main__":

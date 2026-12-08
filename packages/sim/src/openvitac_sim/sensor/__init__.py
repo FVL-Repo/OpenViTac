@@ -2,6 +2,7 @@
 
 from .base import BoundSensor, Sensor, SensorObservation, World
 from .ids import BodyId, CameraId, Pose, PrimId
+from .neote import NeoteSensor
 from .registry import (
     SENSOR_CLASSES,
     make_sensor,
@@ -10,6 +11,7 @@ from .registry import (
     sensor_supported_streams,
 )
 from .snapshot import DeformableState, Requires, RigidState, TickSnapshot
+from .xense import XenseSensor
 
 __all__ = [
     "SENSOR_CLASSES",
@@ -17,6 +19,7 @@ __all__ = [
     "BoundSensor",
     "CameraId",
     "DeformableState",
+    "NeoteSensor",
     "Pose",
     "PrimId",
     "Requires",
@@ -25,6 +28,7 @@ __all__ = [
     "SensorObservation",
     "TickSnapshot",
     "World",
+    "XenseSensor",
     "make_sensor",
     "sensor_class",
     "sensor_has_pad_proxy",

@@ -8,10 +8,13 @@ from openvitac_spec.sensor import SensorBinding, SensorKind
 
 from .base import Sensor
 from .gsmini import GsMiniSensor
+from .neote import NeoteSensor
+from .xense import XenseSensor
 
 SENSOR_CLASSES: dict[SensorKind, type[Sensor]] = {
     "gsmini": GsMiniSensor,
-    "neote": GsMiniSensor,
+    "neote": NeoteSensor,
+    "xense_ws": XenseSensor,
 }
 
 

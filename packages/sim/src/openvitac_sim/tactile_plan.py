@@ -51,8 +51,8 @@ def _pad(binding: SensorBinding) -> PadCfg:
             body_prim_path=binding.body_prim_path,
             pos=(0.0, 0.0, 0.0),
             rot_xyzw=(0.0, 0.0, 0.0, 1.0),
-            back_axis="z" if is_gsmini else "y",
-            back_is_min=True if is_gsmini else None,
+            back_axis="z",
+            back_is_min=True,
         ),
         geometry=(
             PadGeometryCfg(
@@ -60,7 +60,11 @@ def _pad(binding: SensorBinding) -> PadCfg:
                 mesh_path=asset("embodiment/gsmini_gelpad_tet.npz"),
             )
             if is_gsmini
-            else PadGeometryCfg()
+            else PadGeometryCfg(
+                kind="box",
+                size_m=(0.034312, 0.02075, 0.004),
+                tet_resolution=(8, 5, 1),
+            )
         ),
         material=PadMaterialCfg(
             youngs_mpa=sensor.youngs_mpa,
@@ -73,7 +77,15 @@ def _pad(binding: SensorBinding) -> PadCfg:
         render_kinds=tuple(
             kind
             for kind in binding.streams
-            if kind in ("rgb", "marker_rgb", "depth")
+            if kind
+            in (
+                "rgb",
+                "marker_rgb",
+                "depth",
+                "gel_particle",
+                "force_field",
+                "force_field_img",
+            )
         ),
     )
 

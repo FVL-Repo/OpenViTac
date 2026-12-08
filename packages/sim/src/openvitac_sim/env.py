@@ -205,6 +205,7 @@ class Env:
         settle_converge: bool = False,
         optical_backend: Literal["taxim", "procedural"] = "taxim",
         taxim_device: str = "cuda:0",
+        evaluate_success: bool = True,
         logger: logging.LoggerAdapter[logging.Logger] | None = None,
     ) -> None:
         if max_steps < 1:
@@ -225,6 +226,7 @@ class Env:
         self._settle_window = SETTLE_WINDOW if settle_converge else None
         self._optical_backend = optical_backend
         self._taxim_device = taxim_device
+        self._evaluate_success = bool(evaluate_success)
         self._logger = logger
         self._camera_roles = {
             camera.prim_path: camera.role for camera in task.cameras
@@ -354,9 +356,12 @@ class Env:
             )
         scene.step()
         self._steps += 1
-        if self._success_iter is None:
-            self._success_iter = self._task.success_iter(scene)
-        done = bool(next(self._success_iter, False))
+        if self._evaluate_success:
+            if self._success_iter is None:
+                self._success_iter = self._task.success_iter(scene)
+            done = bool(next(self._success_iter, False))
+        else:
+            done = False
         obs = self._build_obs(scene.read())
         return StepResult(
             obs=obs,

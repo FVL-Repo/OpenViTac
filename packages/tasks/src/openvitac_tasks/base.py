@@ -147,19 +147,24 @@ class Task:
         """Return a copy of this task bound to another embodiment or sensor kind."""
         if not self.sensors and sensor_kind is None:
             new_sensors: tuple[SensorBinding, ...] = ()
-        else:
-            effective_streams: tuple[StreamKind, ...] = (
-                streams
-                if streams is not None
-                else (
-                    self.sensors[0].streams
-                    if self.sensors
-                    else ("rgb", "depth", "marker_rgb")
-                )
-            )
+        elif streams is not None:
             new_sensors = default_sensors_for(
-                embodiment, sensor_kind=sensor_kind, streams=effective_streams
+                embodiment, sensor_kind=sensor_kind, streams=streams
             )
+        else:
+            candidate = default_sensors_for(embodiment, sensor_kind=sensor_kind)
+            if (
+                self.sensors
+                and candidate
+                and candidate[0].sensor.kind == self.sensors[0].sensor.kind
+            ):
+                new_sensors = default_sensors_for(
+                    embodiment,
+                    sensor_kind=sensor_kind,
+                    streams=self.sensors[0].streams,
+                )
+            else:
+                new_sensors = candidate
         new_cameras: list[CameraSpec] = []
         for cam in self.cameras:
             if cam.role == "wrist" and cam.mount is not None:

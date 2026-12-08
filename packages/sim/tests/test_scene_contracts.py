@@ -1,4 +1,4 @@
-"""Scene build contracts: tactile render streams and UIPC pad proxies."""
+"""Scene build contracts: render streams and UIPC pad proxies."""
 
 from __future__ import annotations
 
@@ -31,48 +31,60 @@ def _tactile(render_kinds: tuple[str, ...]):
 
 
 class RenderStreamContractTests(unittest.TestCase):
-    def test_gsmini_rendering_is_supported(self) -> None:
+    def test_gsmini_rendering_and_unsupported_stream(self) -> None:
         spec = _spec("gsmini")
         tactile = _tactile(("rgb", "depth", "marker_rgb"))
         self.assertEqual(_unsupported_render_requests(spec, tactile), [])
         _require_supported_render_streams(spec, tactile)
 
-    def test_xense_rgb_is_rejected(self) -> None:
-        spec = _spec("xense_ws")
-        tactile = _tactile(("rgb",))
+        bad = _tactile(("gel_particle",))
         self.assertEqual(
-            _unsupported_render_requests(spec, tactile),
-            ["left (xense_ws): ['rgb']"],
+            _unsupported_render_requests(spec, bad),
+            ["left (gsmini): ['gel_particle']"],
         )
         with self.assertRaises(NotImplementedError):
-            _require_supported_render_streams(spec, tactile)
+            _require_supported_render_streams(spec, bad)
 
-    def test_xense_without_render_streams_is_allowed(self) -> None:
+    def test_xense_rendering_and_unsupported_stream(self) -> None:
+        spec = _spec("xense_ws")
+        tactile = _tactile(("rgb", "depth", "marker_rgb"))
+        self.assertEqual(_unsupported_render_requests(spec, tactile), [])
+        _require_supported_render_streams(spec, tactile)
+
+        bad = _tactile(("gel_particle", "force_field"))
         self.assertEqual(
-            _unsupported_render_requests(
-                _spec("xense_ws"),
-                _tactile(()),
-            ),
-            [],
+            _unsupported_render_requests(spec, bad),
+            ["left (xense_ws): ['gel_particle', 'force_field']"],
         )
+        with self.assertRaises(NotImplementedError):
+            _require_supported_render_streams(spec, bad)
+
+    def test_neote_all_six_streams_are_supported(self) -> None:
+        spec = _spec("neote")
+        tactile = _tactile(
+            (
+                "rgb",
+                "depth",
+                "marker_rgb",
+                "gel_particle",
+                "force_field",
+                "force_field_img",
+            )
+        )
+        self.assertEqual(_unsupported_render_requests(spec, tactile), [])
+        _require_supported_render_streams(spec, tactile)
 
 
 class PadProxyContractTests(unittest.TestCase):
-    def test_gsmini_uipc_scene_requires_pad_proxies(self) -> None:
-        self.assertTrue(
-            _requires_pad_proxy_disabling(
-                _spec("gsmini", dynamic_authority="uipc"),
-                cast(Any, object()),
+    def test_uipc_scenes_with_pad_proxies_require_disabling(self) -> None:
+        for kind in ("gsmini", "neote", "xense_ws"):
+            self.assertTrue(
+                _requires_pad_proxy_disabling(
+                    _spec(kind, dynamic_authority="uipc"),
+                    cast(Any, object()),
+                ),
+                msg=kind,
             )
-        )
-
-    def test_xense_uipc_scene_does_not_require_pad_proxies(self) -> None:
-        self.assertFalse(
-            _requires_pad_proxy_disabling(
-                _spec("xense_ws", dynamic_authority="uipc"),
-                cast(Any, object()),
-            )
-        )
 
     def test_physx_and_missing_bridge_do_not_require_pad_proxies(self) -> None:
         self.assertFalse(
@@ -83,7 +95,7 @@ class PadProxyContractTests(unittest.TestCase):
         )
         self.assertFalse(
             _requires_pad_proxy_disabling(
-                _spec("gsmini", dynamic_authority="uipc"),
+                _spec("xense_ws", dynamic_authority="uipc"),
                 None,
             )
         )

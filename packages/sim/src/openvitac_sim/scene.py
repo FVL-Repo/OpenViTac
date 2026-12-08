@@ -51,6 +51,7 @@ from .authority import require_tactile_worker
 from .gelpad_visual import GelpadVisual, visual_update_due
 from .robot import assemble_robot, resolve_joint_pos
 from .sensor import (
+    BoundSensor,
     Sensor,
     make_sensor,
     sensor_class,
@@ -58,7 +59,6 @@ from .sensor import (
     sensor_supported_streams,
 )
 from .sensor.base import ContactObject, PadCameraRequest, World, WorldBuilder
-from .sensor.gsmini import BoundGsMiniSensor
 from .sensor.ids import BodyId, CameraId, Pose
 from .sensor.snapshot import DeformableState, Requires, RigidState, TickSnapshot
 from .spawn import (
@@ -127,11 +127,7 @@ def _unsupported_render_requests(spec: SceneSpec, tactile: TactileCfg) -> list[s
 
 
 def _require_supported_render_streams(spec: SceneSpec, tactile: TactileCfg) -> None:
-    """Refuse to run a scene whose declared tactile streams cannot be recorded.
-
-    XenseWS pads have no sim-side optical pipeline, so a requested ``rgb``
-    would otherwise be dropped while the schema still advertises it.
-    """
+    """Refuse to run a scene whose declared tactile streams cannot be recorded."""
     unsupported = _unsupported_render_requests(spec, tactile)
     if unsupported:
         raise NotImplementedError(
@@ -144,12 +140,10 @@ def _require_supported_render_streams(spec: SceneSpec, tactile: TactileCfg) -> N
 def _requires_pad_proxy_disabling(
     spec: SceneSpec, bridge: TactileBridge | None
 ) -> bool:
-    """Whether the UIPC path must remove the sensor ``pad_proxy`` cubes.
+    """Whether the UIPC path must remove the sensor ``pad_proxy`` colliders.
 
-    Only registered sensor kinds that declare ``pad_proxy`` carry those cubes in
-    their case USD.  A UIPC scene with any other sensor mount (e.g. the XenseWS
-    adapters) has no ``pad_proxy`` colliders to remove, so demanding one would
-    reject a valid scene.
+    Only registered sensor kinds that declare ``pad_proxy`` carry those
+    colliders in their case USD.
     """
     if bridge is None:
         return False
@@ -161,12 +155,14 @@ def _requires_pad_proxy_disabling(
 
 
 def _prim_world_transform(prim_path: str) -> npt.NDArray[np.float64]:
-    """World transform of an authored prim (e.g. a gelpad) at the default time."""
+    """Rigid world transform (scale stripped) of an authored prim at default time."""
     stage = sim_utils.get_current_stage()
     prim = stage.GetPrimAtPath(prim_path)
     if not prim.IsValid():
         raise RuntimeError(f"missing prim {prim_path!r} for pad calibration")
-    matrix = UsdGeom.XformCache(Usd.TimeCode.Default()).GetLocalToWorldTransform(prim)
+    matrix = cast(
+        Any, UsdGeom.XformCache(Usd.TimeCode.Default()).GetLocalToWorldTransform(prim)
+    ).RemoveScaleShear()
     return np.array(
         [[matrix[row][col] for col in range(4)] for row in range(4)],
         dtype=np.float64,
@@ -585,8 +581,7 @@ class _SceneBuilder:
         self._pad_proxy_disabled = True
         if disabled == 0:
             raise RuntimeError(
-                "UIPC scene with GsMini/Neote pads found no pad_proxy "
-                "colliders under the robot root"
+                "UIPC scene found no pad_proxy colliders under the robot root"
             )
 
     def frames(self) -> Mapping[str, Pose]:
@@ -677,7 +672,7 @@ class Scene:
             for binding in spec.sensors
             if "depth" in binding.streams
         }
-        self._tactile_sensors: dict[str, BoundGsMiniSensor] = {}
+        self._tactile_sensors: dict[str, BoundSensor] = {}
         self._attached_sensors: dict[str, Sensor] = {}
         self._contact_object_paths: dict[str, str] = {}
         self._tactile_camera_frames: dict[str, npt.NDArray[np.float64]] = {}
@@ -707,11 +702,6 @@ class Scene:
                 spec.embodiment, spec.robot_prim_path, joint_pos
             )
             self._arm_handle = SceneArm(self)
-            if spec.embodiment.gripper.kind == "robotiq_85":
-                # The XenseWS tactile adapters ride the inner fingers ~85 mm off the
-                # tool axis.  They are sensor mounts, not jaw geometry, and on a plain
-                # grasp they sweep a standing object aside before the pads can close.
-                disable_named_collisions(spec.robot_prim_path, prefix="xense")
             for actor in spec.actors:
                 if not actor.dynamic:
                     if actor.authority != "physx":
@@ -1072,9 +1062,11 @@ class Scene:
         bindings = {binding.pad_key: binding for binding in self._spec.sensors}
         for side, sensor in sorted(self._attached_sensors.items()):
             world: World = _SensorWorld(self, bindings, body_frames)
-            bound = cast(BoundGsMiniSensor, sensor.bind(world))
+            bound = sensor.bind(world)
             self._tactile_sensors[side] = bound
-            self._tactile_camera_frames[side] = bound.visual.camera_from_pad
+            self._tactile_camera_frames[side] = np.asarray(
+                bound.camera_from_pad, dtype=np.float64
+            )
 
     def _run_settle(self, settle: SettleProtocol) -> None:
         # TODO(tactile-stack): early-exit on marker-reference stability once the tactile
@@ -1618,6 +1610,7 @@ class Scene:
         force_field: dict[str, npt.NDArray[np.float32]] = {}
         force_field_img: dict[str, npt.NDArray[np.uint8]] = {}
         heights: dict[str, npt.NDArray[np.float64]] = {}
+        camera_overrides: dict[str, npt.NDArray[np.float64]] = {}
         for side, sensor in sorted(self._tactile_sensors.items()):
             observation = sensor.observe(snap)
             streams = observation.streams()
@@ -1639,9 +1632,13 @@ class Scene:
             ff_image = streams.get("force_field_img")
             if ff_image is not None:
                 force_field_img[side] = cast(npt.NDArray[np.uint8], ff_image)
-            height_image = observation.extras().get("height_mm")
+            extras = observation.extras()
+            height_image = extras.get("height_mm")
             if height_image is not None:
                 heights[side] = cast(npt.NDArray[np.float64], height_image)
+            cam_override = extras.get("camera_pose")
+            if cam_override is not None:
+                camera_overrides[side] = np.asarray(cam_override, dtype=np.float64)
         updates: dict[str, Any] = {}
         if self._tactile_depth_record_sides:
             updates["tactile_depth"] = {
@@ -1660,7 +1657,8 @@ class Scene:
                 updates["tactile_force_field_img"] = force_field_img
         self._tactile_height_maps = heights
         self._tactile_frame_cameras = {
-            str(camera): pose.matrix for camera, pose in snap.cameras.items()
+            str(camera): camera_overrides.get(str(camera), pose.matrix)
+            for camera, pose in snap.cameras.items()
         }
         self._tactile_frame_objects = {
             str(body): snap.pose(body).matrix

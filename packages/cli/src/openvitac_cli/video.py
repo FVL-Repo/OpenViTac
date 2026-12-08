@@ -54,31 +54,62 @@ _BENCHMARK_WIDTH = 1140
 _BENCHMARK_HEIGHT = 270
 _BENCHMARK_MARKER_WIDTH = 180
 _BENCHMARK_MARKER_HEIGHT = 135
+_BENCHMARK_PORTRAIT_WIDTH = 90
 
 
-def _resize_marker_image(
-    raw_image: npt.NDArray[np.uint8] | None, width: int, height: int
+def _normalize_tactile_image(
+    raw_image: npt.NDArray[np.uint8] | None,
 ) -> npt.NDArray[np.uint8] | None:
     if raw_image is None:
         return None
     image = np.asarray(raw_image)
     if image.ndim == 4:
+        if image.shape[0] == 0:
+            return None
         image = image[0]
     if image.ndim != 3 or image.shape[2] != 3 or image.size == 0:
         return None
-    return _resize(image.astype(np.uint8, copy=False), height, width)
+    return image.astype(np.uint8, copy=False)
 
 
-def _marker_panel(
-    frame: Frame, side: str, width: int, height: int
+def _fit_column(
+    image: npt.NDArray[np.uint8], col_width: int, col_height: int
+) -> npt.NDArray[np.uint8]:
+    """Scale ``image`` to fit inside ``(col_height, col_width)`` with black padding."""
+    h, w = image.shape[:2]
+    if col_width * h <= col_height * w:
+        scaled_w = col_width
+        scaled_h = min(col_height, max(1, round(col_width * h / w)))
+    else:
+        scaled_h = col_height
+        scaled_w = min(col_width, max(1, round(col_height * w / h)))
+    panel = np.zeros((col_height, col_width, 3), dtype=np.uint8)
+    y0 = (col_height - scaled_h) // 2
+    x0 = (col_width - scaled_w) // 2
+    panel[y0 : y0 + scaled_h, x0 : x0 + scaled_w] = _resize(
+        image, scaled_h, scaled_w
+    )
+    return panel
+
+
+def _frame_tactile_image(
+    frame: Frame, side: str
 ) -> npt.NDArray[np.uint8] | None:
-    """Return one pad's recorded marker image, if the episode has one."""
+    """Return the first displayable tactile image for ``side`` in ``frame``."""
     if not frame.tactile:
         return None
     pad = frame.tactile.get(side)
-    if pad is None or pad.marker_rgb is None:
+    if pad is None:
         return None
-    return _resize_marker_image(pad.marker_rgb, width, height)
+    for stream in (
+        pad.marker_rgb,
+        pad.gel_particle,
+        pad.force_field_img,
+        pad.rgb,
+    ):
+        if stream is not None:
+            return stream
+    return None
 
 
 def layout_images(
@@ -89,24 +120,35 @@ def layout_images(
     marker_right: npt.NDArray[np.uint8] | None = None,
 ) -> npt.NDArray[np.uint8]:
     """Compose camera and optional tactile marker panels into one RGB frame."""
-    left_panel = _resize_marker_image(
-        marker_left, _BENCHMARK_MARKER_WIDTH, _BENCHMARK_MARKER_HEIGHT
-    )
-    right_panel = _resize_marker_image(
-        marker_right, _BENCHMARK_MARKER_WIDTH, _BENCHMARK_MARKER_HEIGHT
-    )
+    left_image = _normalize_tactile_image(marker_left)
+    right_image = _normalize_tactile_image(marker_right)
     if (
         "head" not in images
         or "wrist" not in images
-        or left_panel is None
-        or right_panel is None
+        or left_image is None
+        or right_image is None
     ):
         return _layout(images, roles)
     canvas = np.zeros((_BENCHMARK_HEIGHT, _BENCHMARK_WIDTH, 3), dtype=np.uint8)
     canvas[:, :480] = _resize(images["head"], 270, 480)
     canvas[:, 480:960] = _resize(images["wrist"], 270, 480)
-    canvas[:135, 960:1140] = left_panel
-    canvas[135:270, 960:1140] = right_panel
+    if (
+        left_image.shape[0] > left_image.shape[1]
+        and right_image.shape[0] > right_image.shape[1]
+    ):
+        canvas[:, 960:1050] = _fit_column(
+            left_image, _BENCHMARK_PORTRAIT_WIDTH, _BENCHMARK_HEIGHT
+        )
+        canvas[:, 1050:1140] = _fit_column(
+            right_image, _BENCHMARK_PORTRAIT_WIDTH, _BENCHMARK_HEIGHT
+        )
+    else:
+        canvas[:135, 960:1140] = _resize(
+            left_image, _BENCHMARK_MARKER_HEIGHT, _BENCHMARK_MARKER_WIDTH
+        )
+        canvas[135:270, 960:1140] = _resize(
+            right_image, _BENCHMARK_MARKER_HEIGHT, _BENCHMARK_MARKER_WIDTH
+        )
     return canvas
 
 
@@ -132,21 +174,18 @@ def layout_tactile_markers(
 def _layout_frame(
     frame: Frame, roles: list[str]
 ) -> npt.NDArray[np.uint8]:
-    """Build the benchmark grid when head, wrist, and both markers exist.
+    """Build the benchmark grid when head, wrist, and both tactile panels exist.
 
     Layout is fixed for these evidence videos: head and wrist at 480x270,
-    then left/right marker panels at 180x135 stacked in a 180x270 column.
-    Episodes without both marker streams keep the generic side-by-side layout.
+    followed by a 180x270 tactile region (portrait pairs side-by-side at
+    90x270 with preserved aspect ratio; landscape pairs stacked 180x135).
+    Episodes without both tactile streams keep the generic side-by-side layout.
     """
     return layout_images(
         frame.images,
         roles,
-        marker_left=_marker_panel(
-            frame, "left", _BENCHMARK_MARKER_WIDTH, _BENCHMARK_MARKER_HEIGHT
-        ),
-        marker_right=_marker_panel(
-            frame, "right", _BENCHMARK_MARKER_WIDTH, _BENCHMARK_MARKER_HEIGHT
-        ),
+        marker_left=_frame_tactile_image(frame, "left"),
+        marker_right=_frame_tactile_image(frame, "right"),
     )
 
 

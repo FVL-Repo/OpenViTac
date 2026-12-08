@@ -42,6 +42,7 @@ from openvitac_data import (
 from openvitac_spec import (
     FRANKA_PANDA_GSMINI,
     FRANKA_ROBOTIQ,
+    FRANKA_XENSE,
     EmbodimentSpec,
     SensorKind,
 )
@@ -49,11 +50,14 @@ from openvitac_tactile.config import TactileCfg
 from openvitac_tactile.observation import TactileObservation
 from openvitac_tasks import TASKS, Task, TaskName
 
-type EmbodimentName = Literal["franka_panda_gsmini", "franka_robotiq"]
+type EmbodimentName = Literal[
+    "franka_panda_gsmini", "franka_xense", "franka_robotiq"
+]
 type Outcome = Literal["success", "fail", "timeout", "unknown", "policy_error"]
 
 _EMBODIMENTS: dict[EmbodimentName, EmbodimentSpec] = {
     "franka_panda_gsmini": FRANKA_PANDA_GSMINI,
+    "franka_xense": FRANKA_XENSE,
     "franka_robotiq": FRANKA_ROBOTIQ,
 }
 
@@ -176,6 +180,10 @@ def resolve_task(
             )
     else:
         emb_spec = base.embodiment
+        if sensor == "xense_ws" and emb_spec.name == "franka_panda_gsmini":
+            emb_spec = FRANKA_XENSE
+        elif sensor in ("gsmini", "neote") and emb_spec.name == "franka_xense":
+            emb_spec = FRANKA_PANDA_GSMINI
     return base.with_embodiment(emb_spec, sensor_kind=sensor)
 
 
@@ -580,6 +588,7 @@ class EpisodeRunner:
             settle_converge=self._settle_converge,
             optical_backend=self._optical_backend,
             taxim_device=self._taxim_device,
+            evaluate_success=self._evaluate_success,
         ) as env:
             for seed in seeds:
                 episode_path, video_path = _episode_paths(
