@@ -10,7 +10,7 @@
             string sensor_kind = "xense_ws"
             string tool_center = "/panda/panda_hand/tool_center"
             string[] pad_frames = ["/panda/panda_hand/Robotiq_2F_85/Robotiq_2F_85/left_inner_finger/Bracket_left/XenseWS_left/body/gelpad", "/panda/panda_hand/Robotiq_2F_85/Robotiq_2F_85/right_inner_finger/Bracket_right/XenseWS_right/body/gelpad"]
-            float[] pad_extent_m = [0.034312, 0.02075, 0.004]
+            float[] pad_extent_m = [0.017476, 0.002082, 0.029366]
             string[] finger_joints = ["finger_joint", "right_outer_knuckle_joint"]
             float open_travel_m = 0.043236700
             float close_gap_m = 0.000813400
@@ -47,6 +47,19 @@ over "panda" (
 
     over "panda_hand"
     {
+        float physics:mass = 0.13
+        point3f physics:centerOfMass = (0, 0, 0.005575)
+        vector3f physics:diagonalInertia = (0.000047, 0.000047, 0.000091)
+        quatf physics:principalAxes = (1, 0, 0, 0)
+
+        over "visuals" (active = false)
+        {
+        }
+
+        over "collisions" (active = false)
+        {
+        }
+
         over "panda_finger_joint1" (active = false)
         {
         }
@@ -55,11 +68,40 @@ over "panda" (
         {
         }
 
+        def Scope "FlangeLooks"
+        {
+            def Material "AluminumFlange"
+            {
+                token outputs:surface.connect = </panda/panda_hand/FlangeLooks/AluminumFlange/Shader.outputs:surface>
+
+                def Shader "Shader"
+                {
+                    uniform token info:id = "UsdPreviewSurface"
+                    color3f inputs:diffuseColor = (0.68, 0.70, 0.73)
+                    float inputs:metallic = 0.75
+                    float inputs:roughness = 0.30
+                    token outputs:surface
+                }
+            }
+        }
+
+        def Cylinder "flange_collar" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            double height = 0.01115
+            double radius = 0.0375
+            double3 xformOp:translate = (0, 0, 0.005575)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </panda/panda_hand/FlangeLooks/AluminumFlange>
+        }
+
         # Closed-end pad midpoint: the linkage carries the pads +14.4276 mm along
         # +z between finger_joint 0 and 47, so the authored open pose sits that far back.
         def Xform "tool_center"
         {
-            double3 xformOp:translate = (0, 0, 0.226125165)
+            double3 xformOp:translate = (0, 0, 0.171275165)
             uniform token[] xformOpOrder = ["xformOp:translate"]
         }
 
@@ -68,7 +110,7 @@ over "panda" (
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
-            double3 xformOp:translate = (0, 0, 0.066)
+            double3 xformOp:translate = (0, 0, 0.01115)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
 
             over "Robotiq_2F_85" (
@@ -253,76 +295,24 @@ over "panda" (
             rel physics:body1 = </panda/panda_hand/Robotiq_2F_85/Robotiq_2F_85/base_link>
             float physics:breakForce = inf
             float physics:breakTorque = inf
-            point3f physics:localPos0 = (0, 0, 0.066)
+            point3f physics:localPos0 = (0, 0, 0.01115)
             point3f physics:localPos1 = (0, 0, 0)
             quatf physics:localRot0 = (1, 0, 0, 0)
             quatf physics:localRot1 = (1, 0, 0, 0)
         }
 
-        def PhysicsFixedJoint "wrist_camera" (
-            active = true
-            instanceable = false
-            kind = ""
-        )
+        # TODO: author Robotiq 2F-85 front-bracket D405 visual mesh.
+        def Xform "WristCamera"
         {
-            rel physics:body0 = </panda/panda_hand>
-            rel physics:body1 = </panda/WristCamera>
-            float physics:breakForce = 3.4028233e30
-            float physics:breakTorque = 3.4028233e30
-            uniform bool physics:excludeFromArticulation = 0
-            bool physics:jointEnabled = 1
-            point3f physics:localPos0 = (6.1747324e-10, -8.808347e-10, -1.110223e-16)
-            point3f physics:localPos1 = (0.09358327, 0.09245222, 0.08740536)
-            quatf physics:localRot0 = (1, -3.51006e-18, 3.276206e-18, -6.4181377e-10)
-            quatf physics:localRot1 = (-1.451128e-17, -0.54206693, 0.8403353, 6.0424075e-17)
-        }
-    }
-
-    def "WristCamera" (
-        active = true
-        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysxRigidBodyAPI"]
-        delete payload = @./WristCamera.usda@
-        prepend payload = @./WristCamera.usd@
-    )
-    {
-        bool physics:kinematicEnabled = 0
-        bool physics:rigidBodyEnabled = 1
-        float3 xformOp:rotateXYZ = (0, 0, 159.35109)
-        float3 xformOp:scale = (1, 1, 1)
-        double3 xformOp:translate = (0.20817375707697683, 0.053511678010775304, 0.8385946361287533)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-
-        over "Camera" (
-            active = true
-        )
-        {
-            float focalLength = 1.5
-            float horizontalAperture = 3
-            custom uniform vector3d omni:kit:centerOfInterest = (0, 0, -0.09635269111793528)
-            token visibility = "invisible"
-            quatf xformOp:orient = (0.21458794, -0.028251039, -0.1274322, 0.96794367)
-            float3 xformOp:scale = (1, 1, 1)
-            double3 xformOp:translate = (0.07644610010979583, 0.05320889805378959, 0.02467079308763187)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
-        }
-
-        over "mesh" (
-            active = true
-        )
-        {
-            over "ID3"
+            def Camera "Camera"
             {
-                quatf xformOp:orient = (0.69143337, 0.69143337, -0.14805377, 0.14805377)
-                float3 xformOp:scale = (1, 1, 1)
-                double3 xformOp:translate = (0.08150490673909691, -0.004190792149953215, -0.10014695814105136)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+                float2 clippingRange = (0.01, 10)
+                float focalLength = 1.5
+                float horizontalAperture = 3
+                token visibility = "invisible"
+                matrix4d xformOp:transform = ( (0, 1, 0, 0), (0.9099612708765428, 0, 0.41469324265623915, 0), (0.41469324265623915, 0, -0.9099612708765428, 0), (0.051, 0, 0.06265, 1) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
             }
-        }
-
-        over "Looks" (
-            active = true
-        )
-        {
         }
     }
 }

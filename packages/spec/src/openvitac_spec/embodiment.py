@@ -1,9 +1,9 @@
 """Robot embodiment presets: arm + gripper + USD assembly, with no sensor choice.
 
 ``FRANKA_PANDA_GSMINI`` is a whole-machine USD with the GsMini finger pads already
-authored.  ``FRANKA_ROBOTIQ`` is the whole-machine Robotiq asset.  The ``asset`` field
-can also describe a split ``arm_plus_tool`` assembly, but the current runtime only
-implements ``monolithic`` and fails loud otherwise.
+authored.  ``FRANKA_ROBOTIQ_XENSE`` is the whole-machine Robotiq asset.  The ``asset``
+field can also describe a split ``arm_plus_tool`` assembly, but the current runtime
+only implements ``monolithic`` and fails loud otherwise.
 """
 
 from __future__ import annotations
@@ -135,7 +135,7 @@ FRANKA_PANDA_GSMINI = EmbodimentSpec(
     name="franka_panda_gsmini",
     arm=_PANDA_ARM,
     gripper=_PANDA_PARALLEL,
-    asset=RobotAssetRef("embodiment/franka_gsmini.usda"),
+    asset=RobotAssetRef("embodiment/franka_panda_gsmini.usda"),
     default_joint_pos={
         "panda_joint1": -0.010809095,
         "panda_joint2": 0.096037410,
@@ -149,11 +149,11 @@ FRANKA_PANDA_GSMINI = EmbodimentSpec(
     camera_mounts={"wrist": "/World/Robot/WristCamera"},
 )
 
-FRANKA_XENSE = EmbodimentSpec(
-    name="franka_xense",
+FRANKA_PANDA_XENSE = EmbodimentSpec(
+    name="franka_panda_xense",
     arm=_PANDA_ARM,
     gripper=_PANDA_PARALLEL,
-    asset=RobotAssetRef("embodiment/franka_xense.usda"),
+    asset=RobotAssetRef("embodiment/franka_panda_xense.usda"),
     default_joint_pos={
         "panda_joint1": 0.0,
         "panda_joint2": 0.0,
@@ -168,11 +168,11 @@ FRANKA_XENSE = EmbodimentSpec(
     camera_mounts={"wrist": "/World/Robot/WristCamera"},
 )
 
-FRANKA_ROBOTIQ = EmbodimentSpec(
-    name="franka_robotiq",
+FRANKA_ROBOTIQ_XENSE = EmbodimentSpec(
+    name="franka_robotiq_xense",
     arm=_PANDA_ARM,
     gripper=_ROBOTIQ_85,
-    asset=RobotAssetRef("embodiment/franka_robotiq.usda"),
+    asset=RobotAssetRef("embodiment/franka_robotiq_xense.usda"),
     default_joint_pos={
         "panda_joint1": 0.0,
         "panda_joint2": 0.0,
@@ -183,5 +183,5 @@ FRANKA_ROBOTIQ = EmbodimentSpec(
         "panda_joint7": 0.741,
         "finger_joint": 0.0,
     },
-    camera_mounts={"wrist": "/World/Robot/WristCamera"},
+    camera_mounts={"wrist": "/World/Robot/panda_hand/WristCamera"},
 )

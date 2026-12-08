@@ -13,7 +13,7 @@ import math
 from collections.abc import Iterator
 
 from openvitac_spec import (
-    FRANKA_ROBOTIQ,
+    FRANKA_ROBOTIQ_XENSE,
     Actor,
     CameraSpec,
     PinholeIntrinsics,
@@ -61,7 +61,7 @@ def _todo_success(ctx: TaskContext) -> Iterator[bool]:
 
 GearAssembly = Task(
     name="gear_assembly",
-    embodiment=FRANKA_ROBOTIQ,
+    embodiment=FRANKA_ROBOTIQ_XENSE,
     cameras=(
         CameraSpec(
             prim_path="/World/Camera",

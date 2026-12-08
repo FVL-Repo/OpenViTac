@@ -163,7 +163,7 @@ class TaskHardwareDefaultsTests(unittest.TestCase):
 
         from openvitac_spec import (
             FRANKA_PANDA_GSMINI,
-            FRANKA_ROBOTIQ,
+            FRANKA_ROBOTIQ_XENSE,
             Actor,
             CameraSpec,
         )
@@ -200,21 +200,21 @@ class TaskHardwareDefaultsTests(unittest.TestCase):
         self.assertEqual(
             [s.sensor.kind for s in neote_rc.sensors], ["neote", "neote"]
         )
-        robotiq_rc = rc.with_embodiment(FRANKA_ROBOTIQ)
-        self.assertEqual(robotiq_rc.embodiment, FRANKA_ROBOTIQ)
+        robotiq_rc = rc.with_embodiment(FRANKA_ROBOTIQ_XENSE)
+        self.assertEqual(robotiq_rc.embodiment, FRANKA_ROBOTIQ_XENSE)
         self.assertEqual(
             [s.sensor.kind for s in robotiq_rc.sensors], ["xense_ws", "xense_ws"]
         )
 
-        # GearAssembly sensors resolve to real prims inside franka_robotiq.usda
+        # GearAssembly sensors resolve to real prims inside franka_robotiq_xense.usda
         ga = TASKS["gear_assembly"]
-        self.assertEqual(ga.embodiment, FRANKA_ROBOTIQ)
+        self.assertEqual(ga.embodiment, FRANKA_ROBOTIQ_XENSE)
         self.assertEqual(
             [s.sensor.kind for s in ga.sensors], ["xense_ws", "xense_ws"]
         )
         usd_path = (
             Path(__file__).resolve().parents[3]
-            / "assets/embodiment/franka_robotiq.usda"
+            / "assets/embodiment/franka_robotiq_xense.usda"
         )
         stage = Usd.Stage.Open(str(usd_path))
         root_path = str(stage.GetDefaultPrim().GetPath())
@@ -223,7 +223,7 @@ class TaskHardwareDefaultsTests(unittest.TestCase):
                 rel = p.removeprefix("/World/Robot")
                 self.assertTrue(
                     stage.GetPrimAtPath(f"{root_path}{rel}").IsValid(),
-                    f"missing prim {root_path}{rel} in franka_robotiq.usda",
+                    f"missing prim {root_path}{rel} in franka_robotiq_xense.usda",
                 )
 
 

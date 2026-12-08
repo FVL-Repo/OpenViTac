@@ -19,7 +19,7 @@ from openvitac_sim.sensor.base import (
     ProxyHandle,
 )
 from openvitac_sim.sensor.ids import BodyId, CameraId
-from openvitac_sim.sensor.snapshot import RigidState, TickSnapshot
+from openvitac_sim.sensor.snapshot import DeformableState, RigidState, TickSnapshot
 from openvitac_sim.sensor.xense import (
     XENSE_OPTICS,
     BoundXenseSensor,
@@ -42,8 +42,8 @@ CAMERA_FROM_PAD = np.array(
 PAD_TO_WORLD = np.linalg.inv(CAMERA_FROM_PAD)
 INTRINSICS = np.array(
     [
-        [20.0 / 14.0 * 400.0, 0.0, 200.0],
-        [0.0, 20.0 / 23.5 * 700.0, 350.0],
+        [20.0 / 11.4 * 400.0, 0.0, 200.0],
+        [0.0, 20.0 / 19.9 * 700.0, 350.0],
         [0.0, 0.0, 1.0],
     ],
     dtype=np.float64,
@@ -52,7 +52,7 @@ IMAGE_SIZE = (400, 700)
 
 
 def _pad_surface(
-    z: float = 0.002, half_x: float = 0.017156, half_y: float = 0.010375, n: int = 7
+    z: float = 0.002, half_x: float = 0.014065, half_y: float = 0.0081335, n: int = 7
 ) -> tuple[np.ndarray, np.ndarray]:
     xs = np.linspace(-half_x, half_x, n)
     ys = np.linspace(-half_y, half_y, n)
@@ -126,12 +126,23 @@ class _FakeSoftBody:
         self.staged.append(pose)
 
 
+class _RecordingProxy:
+    def __init__(self) -> None:
+        self.updates: list[tuple[np.ndarray, np.ndarray]] = []
+
+    def update(self, vertices: np.ndarray, triangles: np.ndarray) -> None:
+        self.updates.append(
+            (np.array(vertices, copy=True), np.array(triangles, copy=True))
+        )
+
+
 class _FakeBuilder:
     def __init__(self, body_name: str, objects: tuple[ContactObject, ...]) -> None:
         self._body_name = body_name
         self._objects = objects
         self.removed_proxies: list[BodyId] = []
         self.visual_proxies: list[str] = []
+        self.proxies: list[_RecordingProxy] = []
 
     def body(self, name: str) -> BodyId | None:
         return BodyId(name) if name == self._body_name else None
@@ -144,7 +155,9 @@ class _FakeBuilder:
 
     def add_visual_proxy(self, prim_path: str) -> ProxyHandle:
         self.visual_proxies.append(prim_path)
-        raise AssertionError("XenseSensor must not register a visual proxy mesh")
+        proxy = _RecordingProxy()
+        self.proxies.append(proxy)
+        return proxy
 
     def remove_pad_proxy(self, body: BodyId) -> None:
         self.removed_proxies.append(body)
@@ -334,7 +347,7 @@ class XenseSensorTests(unittest.TestCase):
         )
         handles = sensor.attach(builder)
         self.assertEqual(builder.removed_proxies, [BodyId(binding.body_name)])
-        self.assertEqual(builder.visual_proxies, [])
+        self.assertEqual(builder.visual_proxies, [binding.gelpad_prim_path])
 
         pad_verts, pad_tris = _pad_surface()
         off_center = CAMERA_FROM_PAD.copy()
@@ -353,7 +366,9 @@ class XenseSensorTests(unittest.TestCase):
             bound = sensor.bind(world)
         self.assertIsInstance(bound, BoundXenseSensor)
         self.assertEqual(bound.aperture_mask().shape, (700, 400))
+        self.assertEqual(len(builder.proxies[0].updates), 1)
 
+        deformed_verts = pad_verts + np.array([0.0, 0.0, -0.0004])
         snap = TickSnapshot(
             step_index=1,
             timestamp_us=1000,
@@ -361,11 +376,19 @@ class XenseSensorTests(unittest.TestCase):
                 BodyId("block"): RigidState(Pose(_pose(0.001))),
                 BodyId(binding.body_name): RigidState(Pose.identity()),
             },
-            deformables={},
+            deformables={
+                handles.soft_body.id: DeformableState(
+                    frame=Pose.identity(),
+                    vertices=deformed_verts,
+                    triangles=pad_tris,
+                )
+            },
             cameras={handles.camera: Pose(np.linalg.inv(off_center))},  # type: ignore[dict-item]
         )
         bound.sync(snap)
         bound.publish(snap)
+        self.assertEqual(len(builder.proxies[0].updates), 2)
+        np.testing.assert_allclose(builder.proxies[0].updates[1][0], deformed_verts)
         obs = bound.observe(snap)
         streams = obs.streams()
         self.assertEqual(set(streams), {"rgb", "depth", "marker_rgb"})

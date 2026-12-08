@@ -53,11 +53,12 @@ from .snapshot import Requires, TickSnapshot
 class XenseOptics:
     """XenseWS-specific geometry and appearance configuration."""
 
-    # Rest plane and pad face extents (34.312 mm x 20.75 mm x 4.0 mm, centred).
+    # Rest plane and pad face extents (29.366 x 17.476 x 2.082 mm beveled pad;
+    # flat contact patch 28.13 x 16.27 mm at z = +0.002 m).
     plane_height_m: float = 0.002
     plane_offset_m: float = 0.0
-    face_half_x_m: float = 0.017156
-    face_half_y_m: float = 0.010375
+    face_half_x_m: float = 0.014065
+    face_half_y_m: float = 0.0081335
     height_gain: float = 1.0
     aperture_inset_px: int = 0
     marker_gain: float = 1.0
@@ -492,15 +493,6 @@ def _rest_plane(
     return normal, offset
 
 
-class _NullProxy:
-    """No-op display proxy: Xense keeps its authored XensePad visual mesh."""
-
-    def update(
-        self, vertices: NDArray[Any], triangles: NDArray[Any]
-    ) -> None:
-        return None
-
-
 @dataclass(frozen=True)
 class XenseObservation:
     """One XenseWS frame: only the streams this pad actually produced."""
@@ -588,6 +580,7 @@ class XenseSensor:
                 f"tactile pad body {self.binding.body_name!r} is not in the scene"
             )
         soft_body = builder.add_soft_body(self.pad_key)
+        proxy = builder.add_visual_proxy(self.binding.gelpad_prim_path)
         camera = builder.add_pad_camera(
             self._camera_prim_path(),
             PadCameraRequest(
@@ -603,7 +596,7 @@ class XenseSensor:
             body=body,
             soft_body=soft_body,
             camera=camera,
-            proxy=_NullProxy(),
+            proxy=proxy,
             objects=objects,
         )
         self._handles = handles

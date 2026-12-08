@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from openvitac_spec.embodiment import (
     FRANKA_PANDA_GSMINI,
-    FRANKA_ROBOTIQ,
+    FRANKA_PANDA_XENSE,
+    FRANKA_ROBOTIQ_XENSE,
     ArmSpec,
     EmbodimentSpec,
     GripperCapability,
@@ -44,7 +45,8 @@ from openvitac_spec.types import PadKey, Quat, Transform, Vec3
 
 __all__ = [
     "FRANKA_PANDA_GSMINI",
-    "FRANKA_ROBOTIQ",
+    "FRANKA_PANDA_XENSE",
+    "FRANKA_ROBOTIQ_XENSE",
     "Actor",
     "ArmSpec",
     "CameraSpec",

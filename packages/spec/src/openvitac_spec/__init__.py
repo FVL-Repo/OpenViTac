@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from .embodiment import (
     FRANKA_PANDA_GSMINI,
-    FRANKA_ROBOTIQ,
-    FRANKA_XENSE,
+    FRANKA_PANDA_XENSE,
+    FRANKA_ROBOTIQ_XENSE,
     ArmKind,
     ArmSpec,
     EmbodimentSpec,
@@ -42,11 +42,10 @@ from .sensor import (
     XenseWSSensor,
     default_sensors_for,
     default_streams_for_sensor,
-    gsmini_pair,
-    neote_pair,
+    panda_gsmini_pair,
+    panda_neote_pair,
     panda_xense_pair,
     robotiq_xense_pair,
-    xense_pair,
 )
 from .tool import CONTRACT_KEY, ToolGeometry, read_tool_geometry
 from .types import (
@@ -62,8 +61,8 @@ from .types import (
 __all__ = [
     "CONTRACT_KEY",
     "FRANKA_PANDA_GSMINI",
-    "FRANKA_ROBOTIQ",
-    "FRANKA_XENSE",
+    "FRANKA_PANDA_XENSE",
+    "FRANKA_ROBOTIQ_XENSE",
     "IDENTITY_TRANSFORM",
     "IDENTITY_XYZW",
     "Actor",
@@ -103,11 +102,10 @@ __all__ = [
     "XenseWSSensor",
     "default_sensors_for",
     "default_streams_for_sensor",
-    "gsmini_pair",
-    "neote_pair",
+    "panda_gsmini_pair",
+    "panda_neote_pair",
     "panda_xense_pair",
     "read_tool_geometry",
     "robotiq_xense_pair",
     "wrist_camera_for",
-    "xense_pair",
 ]

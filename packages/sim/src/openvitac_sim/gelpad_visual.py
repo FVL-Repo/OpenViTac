@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from pxr import Gf, Usd, UsdGeom, Vt
+from pxr import Gf, Usd, UsdGeom, UsdPhysics, Vt
 
 
 def world_to_local(
@@ -46,14 +46,26 @@ def visual_update_due(step_index: int, every: int, *, recording: bool) -> bool:
 def find_gelpad_mesh(stage: Usd.Stage, gelpad_prim_path: str) -> Usd.Prim:
     """Return the authored ``<gelpad_prim_path>/mesh`` Mesh prim.
 
-    GsMini authors the display mesh as a direct child named ``mesh``; use the
-    explicit path rather than guessing among descendants.
+    Gelpad assets author the display mesh as a direct child named ``mesh``;
+    use the explicit path rather than guessing among descendants.
     """
     path = f"{gelpad_prim_path.rstrip('/')}/mesh"
     prim = stage.GetPrimAtPath(path)
     if not prim.IsValid() or not prim.IsA(UsdGeom.Mesh):
         raise RuntimeError(f"gelpad mesh prim {path!r} is missing or not a Mesh")
     return prim
+
+
+def find_rigid_ancestor(prim: Usd.Prim) -> Usd.Prim | None:
+    """Return the nearest enabled ``UsdPhysics.RigidBodyAPI`` ancestor, or ``None``."""
+    cur = prim.GetParent()
+    while cur and cur.IsValid() and str(cur.GetPath()) != "/":
+        if cur.HasAPI(UsdPhysics.RigidBodyAPI):
+            enabled_attr = cur.GetAttribute("physics:rigidBodyEnabled")
+            if not enabled_attr or enabled_attr.Get() is not False:
+                return cur
+        cur = cur.GetParent()
+    return None
 
 
 def mesh_world_transform(mesh_prim: Usd.Prim) -> NDArray[np.float64]:
@@ -157,6 +169,8 @@ class GelpadVisual:
     mesh_prim: Usd.Prim
     T_world_mesh: NDArray[np.float64]
     n_vertices: int
+    rigid_parent_name: str | None = None
+    T_parent_mesh: NDArray[np.float64] | None = None
 
     @classmethod
     def bind(
@@ -167,10 +181,22 @@ class GelpadVisual:
         rest_vertices: NDArray[np.floating[Any]],
         triangles: NDArray[np.integer[Any]],
         stage: Usd.Stage,
+        parent_world_T: NDArray[np.floating[Any]] | None = None,
     ) -> GelpadVisual:
-        """Rewrite the proxy once at reset and cache its world transform."""
+        """Rewrite the proxy once at reset and cache its world/parent transform."""
         prim = find_gelpad_mesh(stage, gelpad_prim_path)
-        T_world = mesh_world_transform(prim)
+        T_usd_mesh = mesh_world_transform(prim)
+        ancestor = find_rigid_ancestor(prim)
+        rigid_parent_name: str | None = None
+        T_parent_mesh: NDArray[np.float64] | None = None
+        if ancestor is not None:
+            rigid_parent_name = ancestor.GetName()
+            T_parent_mesh = np.linalg.inv(mesh_world_transform(ancestor)) @ T_usd_mesh
+        T_world = (
+            np.asarray(parent_world_T, dtype=np.float64).reshape(4, 4) @ T_parent_mesh
+            if (T_parent_mesh is not None and parent_world_T is not None)
+            else T_usd_mesh
+        )
         rest = np.asarray(rest_vertices, dtype=np.float64).reshape(-1, 3)
         tris = np.asarray(triangles, dtype=np.int32).reshape(-1, 3)
         local = world_to_local(T_world, rest)
@@ -180,9 +206,16 @@ class GelpadVisual:
             mesh_prim=prim,
             T_world_mesh=T_world,
             n_vertices=len(rest),
+            rigid_parent_name=rigid_parent_name,
+            T_parent_mesh=T_parent_mesh,
         )
 
-    def update(self, world_vertices: NDArray[np.floating[Any]]) -> None:
+    def update(
+        self,
+        world_vertices: NDArray[np.floating[Any]],
+        *,
+        parent_world_T: NDArray[np.floating[Any]] | None = None,
+    ) -> None:
         """Publish one frame of world-space UIPC surface points."""
         points = np.asarray(world_vertices, dtype=np.float64).reshape(-1, 3)
         if len(points) != self.n_vertices:
@@ -192,7 +225,13 @@ class GelpadVisual:
             )
         if not np.isfinite(points).all():
             raise RuntimeError(f"gelpad {self.side!r} vertices are not finite")
+        T_world = (
+            np.asarray(parent_world_T, dtype=np.float64).reshape(4, 4)
+            @ self.T_parent_mesh
+            if (self.T_parent_mesh is not None and parent_world_T is not None)
+            else self.T_world_mesh
+        )
         _set_points(
             UsdGeom.Mesh(self.mesh_prim),
-            world_to_local(self.T_world_mesh, points),
+            world_to_local(T_world, points),
         )

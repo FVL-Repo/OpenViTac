@@ -12,8 +12,8 @@ from typing import Any, cast
 
 from openvitac_spec import (
     FRANKA_PANDA_GSMINI,
-    FRANKA_ROBOTIQ,
-    FRANKA_XENSE,
+    FRANKA_PANDA_XENSE,
+    FRANKA_ROBOTIQ_XENSE,
     Actor,
     CameraSpec,
     EmbodimentSpec,
@@ -29,11 +29,10 @@ from openvitac_spec import (
     XenseWSSensor,
     default_sensors_for,
     default_streams_for_sensor,
-    gsmini_pair,
-    neote_pair,
+    panda_gsmini_pair,
+    panda_neote_pair,
     panda_xense_pair,
     robotiq_xense_pair,
-    xense_pair,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -97,7 +96,11 @@ def _front_binding(
 
 class SpecConstructionTests(unittest.TestCase):
     def test_embodiment_presets_are_monolithic(self) -> None:
-        for embodiment in (FRANKA_PANDA_GSMINI, FRANKA_XENSE, FRANKA_ROBOTIQ):
+        for embodiment in (
+            FRANKA_PANDA_GSMINI,
+            FRANKA_PANDA_XENSE,
+            FRANKA_ROBOTIQ_XENSE,
+        ):
             self.assertEqual(embodiment.asset.assembly, "monolithic")
             self.assertEqual(len(embodiment.gripper.contact_bodies), 2)
             self.assertTrue(embodiment.arm.arm_joints)
@@ -125,7 +128,7 @@ class SpecConstructionTests(unittest.TestCase):
             RobotAssetRef(usd="embodiment/arm.usda", assembly="arm_plus_tool")
 
     def test_sensor_binding_has_no_robot_selector(self) -> None:
-        pairs = gsmini_pair()
+        pairs = panda_gsmini_pair()
         self.assertEqual([binding.pad_key for binding in pairs], ["left", "right"])
         self.assertFalse(hasattr(pairs[0].sensor, "gripper_kind"))
         self.assertTrue(
@@ -141,7 +144,7 @@ class SpecConstructionTests(unittest.TestCase):
         self.assertEqual(xense.marker_cols, 11)
 
     def test_scene_rejects_duplicate_bindings(self) -> None:
-        binding = gsmini_pair()[0]
+        binding = panda_gsmini_pair()[0]
         with self.assertRaises(ValueError):
             SceneSpec(
                 embodiment=FRANKA_PANDA_GSMINI,
@@ -163,7 +166,6 @@ class SpecConstructionTests(unittest.TestCase):
         self.assertEqual(
             [b.pad_key for b in robotiq_xense_pair()], ["left", "right"]
         )
-        self.assertEqual(robotiq_xense_pair(), xense_pair())
         for pair in (panda_xense_pair(), robotiq_xense_pair()):
             self.assertEqual(pair[0].mount.joint_offsets, {})
             self.assertIsNotNone(pair[0].mount.camera_prim)
@@ -183,37 +185,36 @@ class SpecConstructionTests(unittest.TestCase):
         self.assertEqual(default_streams_for_sensor("xense_ws"), expected)
         self.assertEqual(default_streams_for_sensor("neote"), neote_expected)
         for pairs in (
-            gsmini_pair(),
+            panda_gsmini_pair(),
             panda_xense_pair(),
             robotiq_xense_pair(),
-            xense_pair(),
         ):
             self.assertEqual(pairs[0].streams, expected)
             self.assertEqual(pairs[1].streams, expected)
-        for binding in neote_pair():
+        for binding in panda_neote_pair():
             self.assertEqual(binding.streams, neote_expected)
 
     def test_default_sensors_for_resolves_all_supported_embodiments(self) -> None:
         self.assertEqual(
             default_sensors_for(FRANKA_PANDA_GSMINI),
-            gsmini_pair(),
+            panda_gsmini_pair(),
         )
         self.assertEqual(
             default_sensors_for(FRANKA_PANDA_GSMINI, sensor_kind="neote"),
-            neote_pair(),
+            panda_neote_pair(),
         )
         self.assertEqual(
-            default_sensors_for(FRANKA_XENSE),
+            default_sensors_for(FRANKA_PANDA_XENSE),
             panda_xense_pair(),
         )
         self.assertEqual(
-            default_sensors_for(FRANKA_ROBOTIQ),
+            default_sensors_for(FRANKA_ROBOTIQ_XENSE),
             robotiq_xense_pair(),
         )
         with self.assertRaises(ValueError):
-            default_sensors_for(FRANKA_XENSE, sensor_kind="gsmini")
+            default_sensors_for(FRANKA_PANDA_XENSE, sensor_kind="gsmini")
         with self.assertRaises(ValueError):
-            default_sensors_for(FRANKA_ROBOTIQ, sensor_kind="gsmini")
+            default_sensors_for(FRANKA_ROBOTIQ_XENSE, sensor_kind="gsmini")
 
     def test_sensor_binding_rejects_unknown_stream_kind(self) -> None:
         with self.assertRaisesRegex(ValueError, "streams"):
@@ -221,11 +222,10 @@ class SpecConstructionTests(unittest.TestCase):
 
     def test_pair_helpers_reject_unknown_stream_kind(self) -> None:
         for helper in (
-            gsmini_pair,
-            neote_pair,
+            panda_gsmini_pair,
+            panda_neote_pair,
             panda_xense_pair,
             robotiq_xense_pair,
-            xense_pair,
         ):
             with self.assertRaisesRegex(ValueError, "streams"):
                 helper(streams=cast(Any, ("rgba",)))

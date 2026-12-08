@@ -13,7 +13,7 @@ from openvitac_spec import ToolGeometry, read_tool_geometry
 
 ASSET = (
     Path(__file__).resolve().parents[3]
-    / "assets/embodiment/franka_gsmini.usda"
+    / "assets/embodiment/franka_panda_gsmini.usda"
 )
 
 

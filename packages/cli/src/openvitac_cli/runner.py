@@ -41,8 +41,8 @@ from openvitac_data import (
 )
 from openvitac_spec import (
     FRANKA_PANDA_GSMINI,
-    FRANKA_ROBOTIQ,
-    FRANKA_XENSE,
+    FRANKA_PANDA_XENSE,
+    FRANKA_ROBOTIQ_XENSE,
     EmbodimentSpec,
     SensorKind,
 )
@@ -51,14 +51,14 @@ from openvitac_tactile.observation import TactileObservation
 from openvitac_tasks import TASKS, Task, TaskName
 
 type EmbodimentName = Literal[
-    "franka_panda_gsmini", "franka_xense", "franka_robotiq"
+    "franka_panda_gsmini", "franka_panda_xense", "franka_robotiq_xense"
 ]
 type Outcome = Literal["success", "fail", "timeout", "unknown", "policy_error"]
 
 _EMBODIMENTS: dict[EmbodimentName, EmbodimentSpec] = {
     "franka_panda_gsmini": FRANKA_PANDA_GSMINI,
-    "franka_xense": FRANKA_XENSE,
-    "franka_robotiq": FRANKA_ROBOTIQ,
+    "franka_panda_xense": FRANKA_PANDA_XENSE,
+    "franka_robotiq_xense": FRANKA_ROBOTIQ_XENSE,
 }
 
 
@@ -181,8 +181,8 @@ def resolve_task(
     else:
         emb_spec = base.embodiment
         if sensor == "xense_ws" and emb_spec.name == "franka_panda_gsmini":
-            emb_spec = FRANKA_XENSE
-        elif sensor in ("gsmini", "neote") and emb_spec.name == "franka_xense":
+            emb_spec = FRANKA_PANDA_XENSE
+        elif sensor in ("gsmini", "neote") and emb_spec.name == "franka_panda_xense":
             emb_spec = FRANKA_PANDA_GSMINI
     return base.with_embodiment(emb_spec, sensor_kind=sensor)
 

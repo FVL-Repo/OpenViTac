@@ -201,7 +201,7 @@ class RoughnessClassificationTests(unittest.TestCase):
 
         asset = (
             Path(__file__).resolve().parents[3]
-            / "assets/embodiment/franka_gsmini.usda"
+            / "assets/embodiment/franka_panda_gsmini.usda"
         )
         stage = Usd.Stage.Open(str(asset))
         cache = UsdGeom.XformCache()

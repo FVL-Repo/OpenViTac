@@ -8,7 +8,10 @@ from pathlib import Path
 
 from openvitac_spec import ToolGeometry, read_tool_geometry
 
-_GSMINI = Path(__file__).resolve().parents[3] / "assets/embodiment/franka_gsmini.usda"
+_GSMINI = (
+    Path(__file__).resolve().parents[3]
+    / "assets/embodiment/franka_panda_gsmini.usda"
+)
 
 
 class ShippedAssetTests(unittest.TestCase):
@@ -64,8 +67,14 @@ class ShippedAssetTests(unittest.TestCase):
         self.assertEqual(self.tool.finger_command_for_gap(1.0), self.tool.q_open)
 
 
-_ROBOTIQ = Path(__file__).resolve().parents[3] / "assets/embodiment/franka_robotiq.usda"
-_XENSE = Path(__file__).resolve().parents[3] / "assets/embodiment/franka_xense.usda"
+_ROBOTIQ = (
+    Path(__file__).resolve().parents[3]
+    / "assets/embodiment/franka_robotiq_xense.usda"
+)
+_XENSE = (
+    Path(__file__).resolve().parents[3]
+    / "assets/embodiment/franka_panda_xense.usda"
+)
 
 
 class ShippedRobotiqAssetTests(unittest.TestCase):
@@ -74,6 +83,13 @@ class ShippedRobotiqAssetTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.tool = read_tool_geometry(_ROBOTIQ, ee_link="panda_hand")
+
+    def test_pad_midpoint_and_extent(self) -> None:
+        self.assertAlmostEqual(self.tool.center_in_ee[2], 0.171275, places=5)
+        for got, want in zip(
+            self.tool.pad_extent, (0.017476, 0.002082, 0.029366), strict=True
+        ):
+            self.assertAlmostEqual(got, want, places=6)
 
     def test_pad_normal_is_the_closing_axis(self) -> None:
         for got, want in zip(
@@ -110,6 +126,10 @@ class ShippedXenseAssetTests(unittest.TestCase):
 
     def test_pad_midpoint_and_close_law(self) -> None:
         self.assertAlmostEqual(self.tool.center_in_ee[2], 0.127022, places=5)
+        for got, want in zip(
+            self.tool.pad_extent, (0.017476, 0.002082, 0.029366), strict=True
+        ):
+            self.assertAlmostEqual(got, want, places=6)
         self.assertAlmostEqual(self.tool.pad_gap_closed, 0.0111276, places=7)
         self.assertAlmostEqual(self.tool.open_travel, 0.04, places=8)
         self.assertFalse(self.tool.closed_at_upper)

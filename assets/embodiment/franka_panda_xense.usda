@@ -10,14 +10,14 @@
             string sensor_kind = "xense_ws"
             string tool_center = "/panda/tool_center"
             string[] pad_frames = ["/panda/panda_leftfinger/XenseWS_gelpad_left", "/panda/panda_rightfinger/XenseWS_gelpad_right"]
-            float[] pad_extent_m = [0.034312, 0.02075, 0.004]
+            float[] pad_extent_m = [0.017476, 0.002082, 0.029366]
             string[] finger_joints = ["panda_finger_joint1", "panda_finger_joint2"]
             float open_travel_m = 0.04
             float close_gap_m = 0.0111276
             int[] camera_resolution = [320, 160]
             float[] camera_clipping_m = [0.024, 0.034]
             string camera_calib = "640x480"
-            string provenance = "ViTaForge/TacEx XenseWS; case=XSense_2, pad=xensews_pad_tensor_34p312x20p75x4mm. Case pose is the ViTaForge case->pad rigid relation (camera_centered.usda) carried onto these pad frames."
+            string provenance = "XenseWS 29.366x17.476x2.082mm beveled gelpad (XSensePad) mounted with XenseCase.usd."
         }
     }
 )
@@ -78,8 +78,8 @@ over "panda" (
             {
                 float2 clippingRange = (0.024, 0.034)
                 float focalLength = 20
-                float horizontalAperture = 14
-                float verticalAperture = 23.5
+                float horizontalAperture = 11.4
+                float verticalAperture = 19.9
                 matrix4d xformOp:transform = ( (0, -1, 0, 0), (-1, 0, 0, 0), (0, 0, -1, 0), (0, 0, -0.026, 1) )
                 uniform token[] xformOpOrder = ["xformOp:transform"]
             }
@@ -118,8 +118,8 @@ over "panda" (
             {
                 float2 clippingRange = (0.024, 0.034)
                 float focalLength = 20
-                float horizontalAperture = 14
-                float verticalAperture = 23.5
+                float horizontalAperture = 11.4
+                float verticalAperture = 19.9
                 matrix4d xformOp:transform = ( (0, 1, 0, 0), (1, 0, 0, 0), (0, 0, -1, 0), (0, 0, -0.026, 1) )
                 uniform token[] xformOpOrder = ["xformOp:transform"]
             }
@@ -162,8 +162,8 @@ over "panda" (
         {
             double size = 2
             quatf xformOp:orient = (0.70710678, -0.70710678, 0, 0)
-            float3 xformOp:scale = (1.7156, 1.0375, 0.2)
-            double3 xformOp:translate = (3.285427282759, 2.499588252224, 2.855574020572)
+            float3 xformOp:scale = (1.4683, 0.8738, 0.1041)
+            double3 xformOp:translate = (3.285427282759, 2.595488252224, 2.855574020572)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
             token visibility = "invisible"
         }
@@ -197,8 +197,8 @@ over "panda" (
         {
             double size = 2
             quatf xformOp:orient = (0, 0, 0.70710678, 0.70710678)
-            float3 xformOp:scale = (1.7156, 1.0375, 0.2)
-            double3 xformOp:translate = (3.285426036759, 2.499588318469, 2.801751118579)
+            float3 xformOp:scale = (1.4683, 0.8738, 0.1041)
+            double3 xformOp:translate = (3.285426036759, 2.595488318469, 2.801751118579)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
             token visibility = "invisible"
         }

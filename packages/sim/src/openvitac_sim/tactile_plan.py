@@ -54,17 +54,13 @@ def _pad(binding: SensorBinding) -> PadCfg:
             back_axis="z",
             back_is_min=True,
         ),
-        geometry=(
-            PadGeometryCfg(
-                kind="tet_mesh",
-                mesh_path=asset("embodiment/gsmini_gelpad_tet.npz"),
-            )
-            if is_gsmini
-            else PadGeometryCfg(
-                kind="box",
-                size_m=(0.034312, 0.02075, 0.004),
-                tet_resolution=(8, 5, 1),
-            )
+        geometry=PadGeometryCfg(
+            kind="tet_mesh",
+            mesh_path=asset(
+                "embodiment/gsmini_gelpad_tet.npz"
+                if is_gsmini
+                else "embodiment/xensews_gelpad_tet.npz"
+            ),
         ),
         material=PadMaterialCfg(
             youngs_mpa=sensor.youngs_mpa,

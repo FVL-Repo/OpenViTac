@@ -48,7 +48,12 @@ from openvitac_tactile.softworld import ObjectHandle
 
 from .assets import asset
 from .authority import require_tactile_worker
-from .gelpad_visual import GelpadVisual, visual_update_due
+from .gelpad_visual import (
+    GelpadVisual,
+    find_gelpad_mesh,
+    find_rigid_ancestor,
+    visual_update_due,
+)
 from .robot import assemble_robot, resolve_joint_pos
 from .sensor import (
     BoundSensor,
@@ -434,11 +439,30 @@ class _SceneProxy:
         self._prim_path = prim_path
         self._stage = stage
         self._visual: GelpadVisual | None = None
+        self._parent_name_resolved = False
+        self._parent_name: str | None = None
+
+    def _parent_pose(self) -> npt.NDArray[np.float64] | None:
+        if not self._parent_name_resolved:
+            if self._visual is not None:
+                self._parent_name = self._visual.rigid_parent_name
+            else:
+                ancestor = find_rigid_ancestor(
+                    find_gelpad_mesh(self._stage, self._prim_path)
+                )
+                self._parent_name = ancestor.GetName() if ancestor is not None else None
+            self._parent_name_resolved = True
+        if self._parent_name is None:
+            return None
+        body_names, body_rows = self._scene._read_body_rows()
+        if self._parent_name not in body_names:
+            return None
+        return body_pose_to_T(body_rows[body_names.index(self._parent_name)])
 
     def update(
         self, vertices: npt.NDArray[Any], triangles: npt.NDArray[Any]
     ) -> None:
-        """Bind on the first call, then publish only on due render frames."""
+        """Bind on the first call, then publish on due frames or episode reset."""
         if self._visual is None:
             self._visual = GelpadVisual.bind(
                 side=self._prim_path,
@@ -446,12 +470,17 @@ class _SceneProxy:
                 rest_vertices=vertices,
                 triangles=triangles,
                 stage=self._stage,
+                parent_world_T=self._parent_pose(),
             )
             self._scene._visual_changed = True
             return
-        if not self._scene._visual_due:
+        if not (
+            self._scene._visual_due
+            or not self._scene._tactile_started
+            or self._scene._steps_taken == 0
+        ):
             return
-        self._visual.update(vertices)
+        self._visual.update(vertices, parent_world_T=self._parent_pose())
         self._scene._visual_changed = True
 
 

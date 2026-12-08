@@ -33,7 +33,8 @@ from .sensors import (
 )
 from .spec import (
     FRANKA_PANDA_GSMINI,
-    FRANKA_ROBOTIQ,
+    FRANKA_PANDA_XENSE,
+    FRANKA_ROBOTIQ_XENSE,
     Actor,
     CameraSpec,
     DepthCameraCfg,
@@ -67,7 +68,8 @@ if TYPE_CHECKING:
 
 __all__ = [
     "FRANKA_PANDA_GSMINI",
-    "FRANKA_ROBOTIQ",
+    "FRANKA_PANDA_XENSE",
+    "FRANKA_ROBOTIQ_XENSE",
     "Actor",
     "AttachmentBody",
     "CameraSpec",

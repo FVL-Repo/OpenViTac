@@ -96,9 +96,9 @@ class SeedAndTaskTests(unittest.TestCase):
 
     def test_resolve_task_overrides_embodiment_and_sensor(self) -> None:
         robotiq_task = resolve_task(
-            "weight_classification", embodiment="franka_robotiq"
+            "weight_classification", embodiment="franka_robotiq_xense"
         )
-        self.assertEqual(robotiq_task.embodiment.name, "franka_robotiq")
+        self.assertEqual(robotiq_task.embodiment.name, "franka_robotiq_xense")
         self.assertEqual(robotiq_task.sensors[0].sensor.kind, "xense_ws")
 
         neote_task = resolve_task("weight_classification", sensor="neote")
@@ -108,21 +108,21 @@ class SeedAndTaskTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve_task(
                 "weight_classification",
-                embodiment="franka_robotiq",
+                embodiment="franka_robotiq_xense",
                 sensor="gsmini",
             )
 
     def test_resolve_task_xense_and_neote_streams(self) -> None:
         xense_by_emb = resolve_task(
-            "weight_classification", embodiment="franka_xense"
+            "weight_classification", embodiment="franka_panda_xense"
         )
-        self.assertEqual(xense_by_emb.embodiment.name, "franka_xense")
+        self.assertEqual(xense_by_emb.embodiment.name, "franka_panda_xense")
         self.assertEqual(xense_by_emb.sensors[0].sensor.kind, "xense_ws")
 
         xense_by_sensor = resolve_task(
             "weight_classification", sensor="xense_ws"
         )
-        self.assertEqual(xense_by_sensor.embodiment.name, "franka_xense")
+        self.assertEqual(xense_by_sensor.embodiment.name, "franka_panda_xense")
         self.assertEqual(xense_by_sensor.sensors[0].sensor.kind, "xense_ws")
 
         neote_task = resolve_task("weight_classification", sensor="neote")
@@ -136,7 +136,7 @@ class SeedAndTaskTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve_task(
                 "weight_classification",
-                embodiment="franka_robotiq",
+                embodiment="franka_robotiq_xense",
                 sensor="neote",
             )
 

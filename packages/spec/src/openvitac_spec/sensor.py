@@ -178,7 +178,7 @@ def _binding(
     )
 
 
-def gsmini_pair(
+def panda_gsmini_pair(
     *, streams: tuple[StreamKind, ...] = _DEFAULT_STREAMS
 ) -> tuple[SensorBinding, ...]:
     """The standard GsMini left/right pair on the Panda parallel gripper."""
@@ -190,7 +190,7 @@ def gsmini_pair(
             case_prim=f"/World/Robot/gelsight_mini_case_{side}",
             gelpad_prim=f"/World/Robot/gelpad_{side}",
             mount=MountSpec(
-                mount_id=f"gsmini_{side}",
+                mount_id=f"panda_gsmini_{side}",
                 camera_prim=f"/World/Robot/gelsight_mini_case_{side}/Camera",
             ),
             streams=streams,
@@ -199,10 +199,10 @@ def gsmini_pair(
     )
 
 
-def neote_pair(
+def panda_neote_pair(
     *, streams: tuple[StreamKind, ...] = _NEOTE_DEFAULT_STREAMS
 ) -> tuple[SensorBinding, ...]:
-    """The standard Neote left/right pair (same case/gelpad layout as GsMini)."""
+    """The standard Neote left/right pair on the Panda parallel gripper."""
 
     return tuple(
         _binding(
@@ -211,7 +211,7 @@ def neote_pair(
             case_prim=f"/World/Robot/gelsight_mini_case_{side}",
             gelpad_prim=f"/World/Robot/gelpad_{side}",
             mount=MountSpec(
-                mount_id=f"neote_{side}",
+                mount_id=f"panda_neote_{side}",
                 camera_prim=f"/World/Robot/gelsight_mini_case_{side}/Camera",
             ),
             streams=streams,
@@ -262,7 +262,7 @@ def robotiq_xense_pair(
                 f"{side}_inner_finger/Bracket_{side}/XenseWS_{side}/body/gelpad"
             ),
             mount=MountSpec(
-                mount_id=f"xense_{side}",
+                mount_id=f"robotiq_xense_{side}",
                 camera_prim=(
                     "/World/Robot/panda_hand/Robotiq_2F_85/Robotiq_2F_85/"
                     f"{side}_inner_finger/Bracket_{side}/XenseWS_{side}"
@@ -274,9 +274,6 @@ def robotiq_xense_pair(
         )
         for side in ("left", "right")
     )
-
-
-xense_pair = robotiq_xense_pair
 
 
 def default_sensors_for(
@@ -291,16 +288,16 @@ def default_sensors_for(
             resolved = (
                 default_streams_for_sensor("gsmini") if streams is None else streams
             )
-            return gsmini_pair(streams=resolved)
+            return panda_gsmini_pair(streams=resolved)
         if sensor_kind == "neote":
             resolved = (
                 default_streams_for_sensor("neote") if streams is None else streams
             )
-            return neote_pair(streams=resolved)
+            return panda_neote_pair(streams=resolved)
         raise ValueError(
             f"embodiment {embodiment.name!r} does not support sensor {sensor_kind!r}"
         )
-    if embodiment.name == "franka_xense":
+    if embodiment.name == "franka_panda_xense":
         if sensor_kind in (None, "xense_ws"):
             resolved = (
                 default_streams_for_sensor("xense_ws")
@@ -311,7 +308,7 @@ def default_sensors_for(
         raise ValueError(
             f"embodiment {embodiment.name!r} does not support sensor {sensor_kind!r}"
         )
-    if embodiment.name == "franka_robotiq":
+    if embodiment.name == "franka_robotiq_xense":
         if sensor_kind in (None, "xense_ws"):
             resolved = (
                 default_streams_for_sensor("xense_ws")

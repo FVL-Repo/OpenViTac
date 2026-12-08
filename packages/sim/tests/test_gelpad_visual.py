@@ -5,11 +5,12 @@ from __future__ import annotations
 import unittest
 
 import numpy as np
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade, Vt
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, Vt
 
 from openvitac_sim.gelpad_visual import (
     GelpadVisual,
     find_gelpad_mesh,
+    find_rigid_ancestor,
     mesh_world_transform,
     rewrite_mesh_topology,
     visual_update_due,
@@ -163,6 +164,58 @@ class GelpadVisualTests(unittest.TestCase):
         _stage, mesh = _stage_with_gelpad((0.4, -0.2, 0.3))
         T = mesh_world_transform(mesh)
         np.testing.assert_allclose(T[:3, 3], [0.4, -0.2, 0.3])
+
+    def test_bind_and_update_follow_moving_rigid_ancestor(self) -> None:
+        stage = Usd.Stage.CreateInMemory()
+        finger = UsdGeom.Xform.Define(stage, "/World/Robot/finger")
+        UsdPhysics.RigidBodyAPI.Apply(finger.GetPrim())
+        finger.AddTranslateOp().Set(Gf.Vec3d(1.0, 0.0, 0.0))
+        gelpad = UsdGeom.Xform.Define(stage, "/World/Robot/finger/gelpad")
+        gelpad.AddTranslateOp().Set(Gf.Vec3d(0.0, 0.02, 0.0))
+        mesh = UsdGeom.Mesh.Define(stage, "/World/Robot/finger/gelpad/mesh")
+        mesh.CreatePointsAttr(
+            Vt.Vec3fArray(
+                [
+                    Gf.Vec3f(0, 0, 0),
+                    Gf.Vec3f(0.01, 0, 0),
+                    Gf.Vec3f(0, 0.01, 0),
+                    Gf.Vec3f(0, 0, -0.002),
+                ]
+            )
+        )
+        mesh.CreateFaceVertexCountsAttr(Vt.IntArray([3, 3, 3, 3]))
+        mesh.CreateFaceVertexIndicesAttr(
+            Vt.IntArray([0, 1, 2, 0, 2, 3, 2, 1, 3, 1, 0, 3])
+        )
+        self.assertEqual(find_rigid_ancestor(mesh.GetPrim()), finger.GetPrim())
+
+        local_rest = np.array(
+            [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.01, 0.0], [0.0, 0.0, -0.002]]
+        )
+        tris = np.array(
+            [[0, 1, 2], [0, 2, 3], [2, 1, 3], [1, 0, 3]], dtype=np.int32
+        )
+        T_finger0 = np.eye(4)
+        T_finger0[:3, 3] = (1.0, 0.0, 0.0)
+        visual = GelpadVisual.bind(
+            side="left",
+            gelpad_prim_path="/World/Robot/finger/gelpad",
+            rest_vertices=local_rest + np.array([1.0, 0.02, 0.0]),
+            triangles=tris,
+            stage=stage,
+            parent_world_T=T_finger0,
+        )
+        self.assertEqual(visual.rigid_parent_name, "finger")
+
+        T_finger1 = np.eye(4)
+        T_finger1[:3, 3] = (2.5, -0.5, 0.3)
+        moved = local_rest + np.array([2.5, -0.48, 0.3])
+        visual.update(moved, parent_world_T=T_finger1)
+        np.testing.assert_allclose(
+            np.asarray(mesh.GetPointsAttr().Get()).reshape(-1, 3),
+            local_rest,
+            atol=1e-6,
+        )
 
 
 class PadSurfaceTests(unittest.TestCase):
