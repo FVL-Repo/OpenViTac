@@ -10,6 +10,7 @@ from .client import (
     TactileUnavailable,
 )
 from .config import (
+    DEFAULT_UIPC_WORKSPACE,
     FallbackCfg,
     ObjectCfg,
     PadCfg,
@@ -37,6 +38,7 @@ from .protocol import (
 )
 
 __all__ = [
+    "DEFAULT_UIPC_WORKSPACE",
     "MAX_OBJECTS",
     "MAX_PADS",
     "MAX_PAD_VERTS",

@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import selectors
+import shutil
 import subprocess
 import sys
 import time
@@ -14,7 +15,7 @@ from dataclasses import asdict, dataclass
 from multiprocessing import shared_memory
 from typing import Any, Self, cast
 
-from .config import TactileCfg
+from .config import DEFAULT_UIPC_WORKSPACE, TactileCfg
 from .protocol import (
     FINGER_SHM_SIZE,
     STATE_SHM_SIZE,
@@ -94,6 +95,14 @@ class TactileRuntime:
         self._finger_name = (
             f"{cfg.channel_prefix}_{self.run_id}_g{self.group_id}_finger"
         )
+        if cfg.worker.workspace == DEFAULT_UIPC_WORKSPACE:
+            self._workspace_dir = (
+                f"{DEFAULT_UIPC_WORKSPACE}/{self.run_id}_g{self.group_id}_{os.getpid()}"
+            )
+            self._owns_workspace = True
+        else:
+            self._workspace_dir = cfg.worker.workspace
+            self._owns_workspace = False
         self._rs = _RuntimeState()
         self._closed = False
 
@@ -105,6 +114,11 @@ class TactileRuntime:
     @property
     def shm_names(self) -> tuple[str, str]:
         return (self._state_name, self._finger_name)
+
+    @property
+    def workspace(self) -> str:
+        """Filesystem workspace passed to the tactile worker."""
+        return self._workspace_dir
 
     def _require_started(self) -> None:
         if self._proc is None or self._state_shm is None or self._finger_shm is None:
@@ -153,7 +167,7 @@ class TactileRuntime:
                 "--finger-shm",
                 self._finger_name,
                 "--workspace",
-                self.cfg.worker.workspace,
+                self._workspace_dir,
             ]
             if self._check_uipc and self.cfg.enabled and bool(self.cfg.pads):
                 cmd.append("--require-uipc")
@@ -180,6 +194,7 @@ class TactileRuntime:
             # retry with the same run_id would collide with.
             self._kill()
             self._cleanup_shm()
+            self._cleanup_workspace()
             self._proc = None
             raise
 
@@ -316,7 +331,12 @@ class TactileRuntime:
                 pass
         self._kill()
         self._cleanup_shm()
+        self._cleanup_workspace()
         self._proc = None
+
+    def _cleanup_workspace(self) -> None:
+        if self._owns_workspace:
+            shutil.rmtree(self._workspace_dir, ignore_errors=True)
 
     def _kill(self) -> None:
         proc = self._proc

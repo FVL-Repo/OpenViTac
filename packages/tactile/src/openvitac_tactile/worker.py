@@ -3,7 +3,7 @@
 The parent process owns both shared-memory channels.  This module imports
 ``uipc`` only when a reset request actually builds a scene (and only when the
 parent started the worker with ``--require-uipc``); the default no-pyuipc path
-keeps the stage-1 skeleton acknowledgement so callers can opt into a fake
+keeps the skeleton acknowledgement so callers can opt into a fake
 worker without installing pyuipc.
 """
 
@@ -23,6 +23,7 @@ from typing import Any, cast
 
 from . import protocol
 from .config import (
+    DEFAULT_UIPC_WORKSPACE,
     ObjectCfg,
     PadCfg,
     PadFrameCfg,
@@ -331,7 +332,7 @@ class Worker:
             _import_uipc()
             from .uipc_scene import build_scene
 
-            scene = build_scene(cfg, request)
+            scene = build_scene(cfg, request, workspace=self.args.workspace)
             state = scene.initial_state()
             protocol.write_state(self.state_buf, state)
             self.scene = scene
@@ -458,7 +459,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--state-shm", required=True)
     ap.add_argument("--finger-shm", required=True)
-    ap.add_argument("--workspace", default="/tmp/openvitac_uipc")
+    ap.add_argument("--workspace", default=DEFAULT_UIPC_WORKSPACE)
     ap.add_argument("--require-uipc", action="store_true")
     args = ap.parse_args()
     _redirect_control_stream()

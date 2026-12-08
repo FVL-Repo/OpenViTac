@@ -19,6 +19,8 @@ type ForceKind = Literal["net_force", "contact_gradient", "none"]
 type PadGeometryKind = Literal["box", "tet_mesh"]
 type PadRenderKind = Literal["rgb", "marker_rgb", "depth"]
 
+DEFAULT_UIPC_WORKSPACE = "/tmp/openvitac_uipc"
+
 
 def _empty_env() -> dict[str, str]:
     return {}
@@ -182,7 +184,7 @@ class ObjectCfg:
 class WorkerCfg:
     python: str = sys.executable
     gpu: int | str | None = None
-    workspace: str = "/tmp/openvitac_uipc"
+    workspace: str = DEFAULT_UIPC_WORKSPACE
     startup_timeout_s: float = 120.0
     reset_timeout_s: float = 180.0
     stop_timeout_s: float = 10.0
