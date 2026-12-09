@@ -13,7 +13,7 @@
             float[] pad_extent_m = [0.017476, 0.002082, 0.029366]
             string[] finger_joints = ["panda_finger_joint1", "panda_finger_joint2"]
             float open_travel_m = 0.04
-            float close_gap_m = 0.0111276
+            float close_gap_m = 0.002
             int[] camera_resolution = [320, 160]
             float[] camera_clipping_m = [0.024, 0.034]
             string camera_calib = "640x480"
@@ -71,7 +71,7 @@ over "panda" (
         {
             quatf xformOp:orient = (0.499999988416, 0.500000011584, -0.499999988416, 0.500000011584)
             float3 xformOp:scale = (1, 1, 1)
-            double3 xformOp:translate = (-0.000076290414, 0.007334377779, 0.068839763966)
+            double3 xformOp:translate = (0.000000000000, 0.003000000095, 0.068622024700)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
 
             def Camera "Camera"
@@ -93,7 +93,7 @@ over "panda" (
             float physics:breakTorque = inf
             uniform bool physics:excludeFromArticulation = 0
             point3f physics:localPos0 = (0, 0, 0)
-            point3f physics:localPos1 = (-0.028632031, 0.032330259, 0.035985491)
+            point3f physics:localPos1 = (-0.028281498, 0.023548003, 0.035767003)
             quatf physics:localRot0 = (1, 0, 0, 0)
             quatf physics:localRot1 = (0.0, 0.707107, 0.0, 0.707107)
         }
@@ -111,7 +111,7 @@ over "panda" (
         {
             quatf xformOp:orient = (0.499999988416, -0.500000011584, 0.499999988416, 0.500000011584)
             float3 xformOp:scale = (1, 1, 1)
-            double3 xformOp:translate = (-0.000155041428, -0.007793200571, 0.068403577175)
+            double3 xformOp:translate = (0.000000000000, -0.003000000095, 0.068622024700)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
 
             def Camera "Camera"
@@ -133,7 +133,7 @@ over "panda" (
             float physics:breakTorque = inf
             uniform bool physics:excludeFromArticulation = 0
             point3f physics:localPos0 = (0, 0, 0)
-            point3f physics:localPos1 = (0.027862471, -0.032789082, 0.035549317)
+            point3f physics:localPos1 = (0.028281498, -0.023548000, 0.035767004)
             quatf physics:localRot0 = (1, 0, 0, 0)
             quatf physics:localRot1 = (0.707107, 0.0, -0.707107, 0.0)
         }
@@ -151,7 +151,7 @@ over "panda" (
         token visibility = "inherited"
         quatf xformOp:orient = (0.65328148, -0.27059805, 0.65328148, 0.27059805)
         float3 xformOp:scale = (0.01, 0.01, 0.01)
-        double3 xformOp:translate = (0.090615021, -0.043106899, 0.831614532)
+        double3 xformOp:translate = (0.084652893, -0.036649041, 0.831833021)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
 
         # Rigid proxy for the soft gel pad: the ported pad mesh has no collider, so
@@ -163,9 +163,20 @@ over "panda" (
             double size = 2
             quatf xformOp:orient = (0.70710678, -0.70710678, 0, 0)
             float3 xformOp:scale = (1.4683, 0.8738, 0.1041)
-            double3 xformOp:translate = (3.285427282759, 2.595488252224, 2.855574020572)
+            double3 xformOp:translate = (3.285502131268, 2.150700178007, 2.828150064796)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
             token visibility = "invisible"
+        }
+
+        def Cube "adapter_spacer" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double size = 2
+            rel material:binding = </panda/XenseWS_left/Looks/CaseDarkMaterial>
+            float3 xformOp:scale = (2.100000, 0.400000, 0.980000)
+            double3 xformOp:translate = (1.933302040, -0.345199837, 2.828149926)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         }
 
         # Same as the ViTaForge source layer: the printed shell is a visual mesh
@@ -188,7 +199,7 @@ over "panda" (
         token visibility = "inherited"
         quatf xformOp:orient = (-0.27059805, -0.65328148, -0.27059805, 0.65328148)
         float3 xformOp:scale = (0.01, 0.01, 0.01)
-        double3 xformOp:translate = (0.084516335, 0.042887075, 0.832050707)
+        double3 xformOp:translate = (0.091347064, 0.036648940, 0.831833020)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
 
         def Cube "pad_proxy" (
@@ -198,9 +209,20 @@ over "panda" (
             double size = 2
             quatf xformOp:orient = (0, 0, 0.70710678, 0.70710678)
             float3 xformOp:scale = (1.4683, 0.8738, 0.1041)
-            double3 xformOp:translate = (3.285426036759, 2.595488318469, 2.801751118579)
+            double3 xformOp:translate = (3.285502101842, 2.150700169208, 2.828149891744)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
             token visibility = "invisible"
+        }
+
+        def Cube "adapter_spacer" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double size = 2
+            rel material:binding = </panda/XenseWS_right/Looks/CaseDarkMaterial>
+            float3 xformOp:scale = (2.100000, 0.400000, 0.980000)
+            double3 xformOp:translate = (1.933302110, -0.345199900, 2.828149925)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         }
 
         # Same as the ViTaForge source layer: the printed shell is a visual mesh
@@ -264,7 +286,7 @@ over "panda" (
 
     def Xform "tool_center"
     {
-        double3 xformOp:translate = (0.087756000000, 0.000080000000, 0.798978000000)
+        double3 xformOp:translate = (0.087999977171, -0.000000049829, 0.798977999046)
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
 

@@ -137,7 +137,7 @@ class ShippedXenseAssetTests(unittest.TestCase):
             self.tool.pad_extent, (0.017476, 0.002082, 0.029366), strict=True
         ):
             self.assertAlmostEqual(got, want, places=6)
-        self.assertAlmostEqual(self.tool.pad_gap_closed, 0.0111276, places=7)
+        self.assertAlmostEqual(self.tool.pad_gap_closed, 0.002, places=6)
         self.assertAlmostEqual(self.tool.open_travel, 0.04, places=8)
         self.assertFalse(self.tool.closed_at_upper)
 
@@ -410,6 +410,60 @@ class ShippedSensorConventionsTests(unittest.TestCase):
             if prim.IsA(UsdLux.DomeLight) or prim.IsA(UsdLux.DistantLight)
         ]
         self.assertEqual(lights, [])
+
+    def test_franka_panda_xense_pads_are_flush_with_cases_and_close_for_usb(
+        self,
+    ) -> None:
+        from pxr import Usd, UsdGeom
+
+        stage = Usd.Stage.Open(str(_XENSE))
+        self.assertIsNotNone(stage)
+        cache = UsdGeom.XformCache()
+        hand_inv = cache.GetLocalToWorldTransform(
+            stage.GetPrimAtPath("/panda/panda_hand")
+        ).GetInverse()
+
+        def y_bounds(mesh_path: str) -> tuple[float, float]:
+            prim = stage.GetPrimAtPath(mesh_path)
+            self.assertTrue(prim.IsValid(), mesh_path)
+            pts = prim.GetAttribute("points").Get()
+            rel = cache.GetLocalToWorldTransform(prim) * hand_inv
+            ys = [rel.Transform(p)[1] for p in pts]
+            return min(ys), max(ys)
+
+        def cube_y_bounds(cube_path: str) -> tuple[float, float]:
+            prim = stage.GetPrimAtPath(cube_path)
+            self.assertTrue(prim.IsValid(), cube_path)
+            size = float(prim.GetAttribute("size").Get() or 2.0)
+            half = size / 2.0
+            rel = cache.GetLocalToWorldTransform(prim) * hand_inv
+            ys = []
+            for sx in (-1, 1):
+                for sy in (-1, 1):
+                    for sz in (-1, 1):
+                        ys.append(rel.Transform((sx * half, sy * half, sz * half))[1])
+            return min(ys), max(ys)
+
+        pad_l = y_bounds("/panda/panda_leftfinger/XenseWS_gelpad_left/mesh")
+        pad_r = y_bounds("/panda/panda_rightfinger/XenseWS_gelpad_right/mesh")
+        case_l = y_bounds("/panda/XenseWS_left/body_mesh")
+        case_r = y_bounds("/panda/XenseWS_right/body_mesh")
+        proxy_l = cube_y_bounds("/panda/XenseWS_left/pad_proxy")
+        proxy_r = cube_y_bounds("/panda/XenseWS_right/pad_proxy")
+
+        # Gelpad back face meets XenseCase front bezel (< 0.2 mm).
+        self.assertLess(abs(case_l[0] - pad_l[1]), 2e-4)
+        self.assertLess(abs(case_r[1] - pad_r[0]), 2e-4)
+        # pad_proxy aligns with the gelpad mesh (< 0.1 mm).
+        self.assertLess(abs(proxy_l[0] - pad_l[0]), 1e-4)
+        self.assertLess(abs(proxy_l[1] - pad_l[1]), 1e-4)
+        self.assertLess(abs(proxy_r[0] - pad_r[0]), 1e-4)
+        self.assertLess(abs(proxy_r[1] - pad_r[1]), 1e-4)
+        # Closed pad-face gap matches contract and closes below 7.75 mm USB width.
+        mesh_gap = pad_l[0] - pad_r[1]
+        tool = read_tool_geometry(_XENSE, ee_link="panda_hand")
+        self.assertLess(abs(mesh_gap - tool.pad_gap_closed), 1e-4)
+        self.assertLess(tool.pad_gap_closed, 0.00775)
 
 
 if __name__ == "__main__":
