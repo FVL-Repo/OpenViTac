@@ -268,22 +268,5 @@ over "panda" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
 
-    def Scope "Lights"
-    {
-        def DomeLight "Dome"
-        {
-            float inputs:intensity = 1200
-            color3f inputs:color = (1, 1, 1)
-        }
-
-        def DistantLight "Sun"
-        {
-            float inputs:intensity = 2500
-            color3f inputs:color = (1, 0.98, 0.95)
-            float3 xformOp:rotateXYZ = (-50, 20, 0)
-            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
-        }
-    }
-
 }
 

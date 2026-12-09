@@ -249,30 +249,33 @@ def robotiq_xense_pair(
 ) -> tuple[SensorBinding, ...]:
     """The standard XenseWS left/right pair on the Robotiq mount."""
 
+    # Robotiq 2F-85 vendor prims name -Y_hand as ``left_inner_finger`` and
+    # +Y_hand as ``right_inner_finger``; map ``pad_key`` to the unified
+    # ``+Y_hand = left, -Y_hand = right`` handedness shared by Panda assets.
     return tuple(
         _binding(
-            pad_key=side,
+            pad_key=pad_key,
             sensor=XenseWSSensor(),
             case_prim=(
                 "/World/Robot/panda_hand/Robotiq_2F_85/Robotiq_2F_85/"
-                f"{side}_inner_finger/Bracket_{side}/XenseWS_{side}"
+                f"{usd_side}_inner_finger/Bracket_{usd_side}/XenseWS_{usd_side}"
             ),
             gelpad_prim=(
                 "/World/Robot/panda_hand/Robotiq_2F_85/Robotiq_2F_85/"
-                f"{side}_inner_finger/Bracket_{side}/XenseWS_{side}/body/gelpad"
+                f"{usd_side}_inner_finger/Bracket_{usd_side}/XenseWS_{usd_side}/body/gelpad"
             ),
             mount=MountSpec(
-                mount_id=f"robotiq_xense_{side}",
+                mount_id=f"robotiq_xense_{pad_key}",
                 camera_prim=(
                     "/World/Robot/panda_hand/Robotiq_2F_85/Robotiq_2F_85/"
-                    f"{side}_inner_finger/Bracket_{side}/XenseWS_{side}"
+                    f"{usd_side}_inner_finger/Bracket_{usd_side}/XenseWS_{usd_side}"
                     "/body/gelpad/Camera"
                 ),
                 attach_radius_m=0.0008,
             ),
             streams=streams,
         )
-        for side in ("left", "right")
+        for pad_key, usd_side in (("left", "right"), ("right", "left"))
     )
 
 

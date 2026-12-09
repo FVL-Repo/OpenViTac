@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from isaaclab.sim import SimulationCfg
 
+_GEOMETRY_STREAMING_OFF = "--/rtx/hydra/geometrystreaming/enabled=false"
+
 
 @contextmanager
 def launch(
@@ -50,6 +52,9 @@ def launch(
     args = parser.parse_args(launcher_cli or [])
     args.headless = headless
     args.enable_cameras = True
+    kit_args = getattr(args, "kit_args", "") or ""
+    if "geometrystreaming" not in kit_args.lower():
+        args.kit_args = f"{kit_args} {_GEOMETRY_STREAMING_OFF}".strip()
     with launch_simulation(sim_cfg, args) as physics_cfg:
         if physics_cfg is not None:
             sim_cfg.physics = physics_cfg

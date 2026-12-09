@@ -127,7 +127,8 @@ _ROBOTIQ_85 = GripperSpec(
     # The gel pads (and their ``pad_proxy`` colliders) ride the sensor bodies, which are
     # rigid bodies of their own welded to the inner fingers: the pad contact force is
     # reported on ``XenseWS_*``, not on the finger the sensor hangs from.
-    contact_bodies=("XenseWS_left", "XenseWS_right"),
+    # Ordered ``(left, right)`` in the unified ``+Y_hand / -Y_hand`` convention.
+    contact_bodies=("XenseWS_right", "XenseWS_left"),
     capabilities=frozenset({"binary_close", "adaptive_close", "percent_open"}),
 )
 

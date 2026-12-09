@@ -6,7 +6,14 @@ import math
 import unittest
 from pathlib import Path
 
-from openvitac_spec import ToolGeometry, read_tool_geometry
+from openvitac_spec import (
+    FRANKA_PANDA_GSMINI,
+    FRANKA_PANDA_XENSE,
+    FRANKA_ROBOTIQ_XENSE,
+    ToolGeometry,
+    default_sensors_for,
+    read_tool_geometry,
+)
 
 _GSMINI = (
     Path(__file__).resolve().parents[3]
@@ -342,6 +349,67 @@ class SyntheticAssetTests(unittest.TestCase):
             tool.pad_normal_in_ee, (0.0, 1.0, 0.0), strict=True
         ):
             self.assertAlmostEqual(got, want, places=9)
+
+
+class ShippedSensorConventionsTests(unittest.TestCase):
+    """Cross-embodiment invariants for handedness and task-owned lighting."""
+
+    def test_left_right_pads_match_hand_y_sign_on_all_embodiments(self) -> None:
+        from pxr import Usd, UsdGeom
+
+        assets_dir = Path(__file__).resolve().parents[3] / "assets"
+        for emb in (
+            FRANKA_PANDA_GSMINI,
+            FRANKA_PANDA_XENSE,
+            FRANKA_ROBOTIQ_XENSE,
+        ):
+            stage = Usd.Stage.Open(str(assets_dir / emb.asset.usd))
+            self.assertIsNotNone(stage)
+            root = str(stage.GetDefaultPrim().GetPath())
+            cache = UsdGeom.XformCache()
+            hand_inv = cache.GetLocalToWorldTransform(
+                stage.GetPrimAtPath(f"{root}/{emb.arm.ee_link}")
+            ).GetInverse()
+            by_key = {b.pad_key: b for b in default_sensors_for(emb)}
+            left_prim = stage.GetPrimAtPath(
+                by_key["left"].gelpad_prim_path.replace("/World/Robot", root, 1)
+            )
+            right_prim = stage.GetPrimAtPath(
+                by_key["right"].gelpad_prim_path.replace("/World/Robot", root, 1)
+            )
+            self.assertTrue(left_prim.IsValid(), emb.name)
+            self.assertTrue(right_prim.IsValid(), emb.name)
+            left_y = (
+                cache.GetLocalToWorldTransform(left_prim) * hand_inv
+            ).ExtractTranslation()[1]
+            right_y = (
+                cache.GetLocalToWorldTransform(right_prim) * hand_inv
+            ).ExtractTranslation()[1]
+            self.assertGreater(left_y, 0.0, emb.name)
+            self.assertLess(right_y, 0.0, emb.name)
+            if emb is FRANKA_ROBOTIQ_XENSE:
+                self.assertEqual(
+                    emb.gripper.contact_bodies,
+                    (by_key["left"].body_name, by_key["right"].body_name),
+                )
+            else:
+                self.assertEqual(
+                    emb.gripper.contact_bodies,
+                    ("panda_leftfinger", "panda_rightfinger"),
+                    emb.name,
+                )
+
+    def test_franka_panda_xense_has_no_embedded_scene_lights(self) -> None:
+        from pxr import Usd, UsdLux
+
+        stage = Usd.Stage.Open(str(_XENSE))
+        self.assertIsNotNone(stage)
+        lights = [
+            str(prim.GetPath())
+            for prim in stage.Traverse()
+            if prim.IsA(UsdLux.DomeLight) or prim.IsA(UsdLux.DistantLight)
+        ]
+        self.assertEqual(lights, [])
 
 
 if __name__ == "__main__":
