@@ -210,6 +210,14 @@ class MoveEeTo(_DriveTo):
         return _point(self.target)
 
 
+DEFAULT_OPEN_RAMP_TICKS = 60
+
+
+def _smootherstep(s: float) -> float:
+    """Quintic C2 ease-in-out on ``[0, 1]`` with zero velocity/accel endpoints."""
+    return s * s * s * (10.0 + s * (-15.0 + 6.0 * s))
+
+
 class _Hold:
     """Re-issue the current command with one gripper target for n ticks.
 
@@ -260,14 +268,53 @@ class CloseTo(_Hold):
         return pad_close_q(ctx.tool, self.width, self.overtravel)
 
 
-class OpenGripper(_Hold):
-    """Command the embodiment's fully open gripper target."""
+class OpenGripper:
+    """Smoothly open the gripper to ``open_qpos``, then hold for ``hold_ticks``.
 
-    def __init__(self, *, hold_ticks: int = 60) -> None:
-        super().__init__(hold_ticks)
+    Only the gripper changes: the EE target stays the pose the previous step
+    last commanded, so the arm stays pinned while the jaws release gently.
+    """
 
-    def gripper_qpos(self, ctx: TaskContext, cmd: Command) -> float:
-        return ctx.arm.gripper.open_qpos
+    def __init__(
+        self,
+        *,
+        hold_ticks: int = 60,
+        ramp_ticks: int = DEFAULT_OPEN_RAMP_TICKS,
+    ) -> None:
+        if hold_ticks < 0:
+            raise ValueError(f"hold_ticks must be non-negative, got {hold_ticks}")
+        if ramp_ticks < 0:
+            raise ValueError(f"ramp_ticks must be non-negative, got {ramp_ticks}")
+        self.hold_ticks = hold_ticks
+        self.ramp_ticks = ramp_ticks
+        self.finished = False
+        self._start_qpos: float | None = None
+        self._open_qpos = 0.0
+        self._ramp_tick = 0
+        self._hold_left = 0
+
+    def step(self, ctx: TaskContext, cmd: Command) -> Action | None:
+        if self.finished:
+            raise RuntimeError("open gripper already finished")
+        if self._start_qpos is None:
+            self._start_qpos = cmd.gripper_qpos
+            self._open_qpos = ctx.arm.gripper.open_qpos
+            self._hold_left = self.hold_ticks
+            self._ramp_tick = (
+                self.ramp_ticks
+                if abs(self._open_qpos - self._start_qpos) <= 1e-9
+                else 0
+            )
+        if self._ramp_tick < self.ramp_ticks:
+            self._ramp_tick += 1
+            alpha = _smootherstep(self._ramp_tick / self.ramp_ticks)
+            qpos = self._start_qpos + (self._open_qpos - self._start_qpos) * alpha
+            return Action(cmd.ee_pos, cmd.ee_quat, qpos)
+        if self._hold_left <= 0:
+            self.finished = True
+            return None
+        self._hold_left -= 1
+        return Action(cmd.ee_pos, cmd.ee_quat, self._open_qpos)
 
 
 class Wait(_Hold):

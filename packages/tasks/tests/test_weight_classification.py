@@ -54,7 +54,7 @@ class _Gripper:
             if self._qpos != self.open_qpos:
                 world.events.append(("open", 1))
                 world.holding = False
-        elif qpos != self._qpos:
+        elif not world.holding and qpos < self._qpos:
             world.events.append(("close", qpos))
             world.holding = True
         self._qpos = qpos

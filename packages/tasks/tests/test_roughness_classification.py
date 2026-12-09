@@ -259,7 +259,7 @@ class RoughnessClassificationTests(unittest.TestCase):
         for label in ("smooth", "rough"):
             target = _PLATES[_TARGETS[label]]
             world = _World(label)
-            world.blocks[label] = (target[0], target[1], target[2] + 0.01)
+            world.blocks[label] = (target[0], target[1], target[2] + _TARGET_BLOCK_Z)
             world.arm.gripper.set_target(world.arm.gripper.open_qpos)
             world.ee = (
                 target[0],
@@ -272,7 +272,11 @@ class RoughnessClassificationTests(unittest.TestCase):
             )
             self.assertTrue(next(RoughnessClassification.success(_ctx(world))))
 
-            world.blocks[label] = (target[0] + 0.05, target[1], target[2] + 0.01)
+            world.blocks[label] = (
+                target[0] + 0.05,
+                target[1],
+                target[2] + _TARGET_BLOCK_Z,
+            )
             self.assertFalse(next(RoughnessClassification.success(_ctx(world))))
 
     def test_first_true_is_after_open_and_retract(self) -> None:
@@ -320,7 +324,7 @@ class RoughnessClassificationTests(unittest.TestCase):
             placed = world.blocks[label]
             self.assertAlmostEqual(placed[0], target[0], places=6)
             self.assertAlmostEqual(placed[1], target[1], places=6)
-            self.assertAlmostEqual(placed[2], target[2] + 0.01, places=6)
+            self.assertAlmostEqual(placed[2], target[2] + _TARGET_BLOCK_Z, places=6)
             other = "rough" if label == "smooth" else "smooth"
             self.assertEqual(world.blocks[other], _STANDBY)
             self.assertTrue(next(RoughnessClassification.success(_ctx(world))))

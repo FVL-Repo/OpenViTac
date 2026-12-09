@@ -20,6 +20,7 @@ from .env import (
     EnvTask,
     StepResult,
     prepare_episode_scene,
+    steps_for_timeout,
 )
 from .sensors import (
     AttachmentBody,
@@ -115,4 +116,5 @@ __all__ = [
     "spawn_light",
     "spawn_rigid",
     "spawn_static",
+    "steps_for_timeout",
 ]

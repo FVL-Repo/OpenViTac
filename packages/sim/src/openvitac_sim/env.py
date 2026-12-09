@@ -8,6 +8,7 @@ via :class:`EnvTask`.
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol, Self, cast
@@ -96,6 +97,9 @@ class EnvTask(Protocol):
 
     @property
     def settle_steps(self) -> int: ...
+
+    @property
+    def timeout_s(self) -> float: ...
 
     def scene_spec(self) -> SceneSpec: ...
 
@@ -192,6 +196,15 @@ def _seed_runtime(seed: int) -> int:
     return configure_seed(seed, torch_deterministic=True)
 
 
+def steps_for_timeout(timeout_s: float, dt: float) -> int:
+    """Convert a simulated-second timeout into a step budget for ``dt``."""
+    if timeout_s <= 0.0:
+        raise ValueError(f"timeout_s must be positive, got {timeout_s}")
+    if dt <= 0.0:
+        raise ValueError(f"dt must be positive, got {dt}")
+    return max(1, math.ceil(timeout_s / float(dt) - 1e-9))
+
+
 class Env:
     """Multi-episode simulation environment bound to a single ``Task`` and Kit app."""
 
@@ -200,7 +213,7 @@ class Env:
         task: EnvTask,
         sim_cfg: SimulationCfg,
         *,
-        max_steps: int = 2000,
+        max_steps: int | None = None,
         settle_steps: int | None = None,
         settle_converge: bool = False,
         optical_backend: Literal["taxim", "procedural"] = "taxim",
@@ -208,8 +221,15 @@ class Env:
         evaluate_success: bool = True,
         logger: logging.LoggerAdapter[logging.Logger] | None = None,
     ) -> None:
-        if max_steps < 1:
-            raise ValueError(f"max_steps must be at least 1, got {max_steps}")
+        effective_max_steps = (
+            steps_for_timeout(task.timeout_s, float(sim_cfg.dt))
+            if max_steps is None
+            else int(max_steps)
+        )
+        if effective_max_steps < 1:
+            raise ValueError(
+                f"max_steps must be at least 1, got {effective_max_steps}"
+            )
         effective_settle = task.settle_steps if settle_steps is None else settle_steps
         if effective_settle < 0:
             raise ValueError(
@@ -221,7 +241,7 @@ class Env:
 
         self._task = task
         self._sim_cfg = sim_cfg
-        self._max_steps = int(max_steps)
+        self._max_steps = effective_max_steps
         self._settle_steps = int(effective_settle)
         self._settle_window = SETTLE_WINDOW if settle_converge else None
         self._optical_backend = optical_backend

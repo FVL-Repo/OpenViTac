@@ -56,7 +56,7 @@ class _Gripper:
             if self._qpos != self.open_qpos:
                 world.events.append(("open", 1))
                 world.holding = None
-        elif qpos != self._qpos:
+        elif qpos in _CLOSE_Q_BY_BLOCK.values() and qpos != self._qpos:
             world.events.append(("close", qpos))
             world.holding = world.nearest_block()
         self._qpos = qpos
@@ -223,7 +223,11 @@ class RoughnessGuidedRegraspTests(unittest.TestCase):
 
     def test_fixed_nominal_success_uses_rough_on_yellow(self) -> None:
         _, world = _world(0)
-        world.blocks["rough"] = (_YELLOW[0], _YELLOW[1], _YELLOW[2] + 0.01)
+        world.blocks["rough"] = (
+            _YELLOW[0],
+            _YELLOW[1],
+            _YELLOW[2] + _TARGET_BLOCK_Z,
+        )
         world.arm.gripper.set_target(world.arm.gripper.open_qpos)
         world.ee = (
             _YELLOW[0],
@@ -235,7 +239,11 @@ class RoughnessGuidedRegraspTests(unittest.TestCase):
             + _APPROACH_CLEARANCE,
         )
         self.assertTrue(next(RoughnessGuidedRegrasp.success(_ctx(world))))
-        world.blocks["rough"] = (_YELLOW[0] + 0.05, _YELLOW[1], _YELLOW[2] + 0.01)
+        world.blocks["rough"] = (
+            _YELLOW[0] + 0.05,
+            _YELLOW[1],
+            _YELLOW[2] + _TARGET_BLOCK_Z,
+        )
         self.assertFalse(next(RoughnessGuidedRegrasp.success(_ctx(world))))
 
     def test_close_position_per_block(self) -> None:
@@ -297,7 +305,9 @@ class RoughnessGuidedRegraspTests(unittest.TestCase):
             self.assertAlmostEqual(got, expected, places=6)
         self.assertAlmostEqual(world.blocks["rough"][0], _YELLOW[0], places=6)
         self.assertAlmostEqual(world.blocks["rough"][1], _YELLOW[1], places=6)
-        self.assertAlmostEqual(world.blocks["rough"][2], _YELLOW[2] + 0.01, places=6)
+        self.assertAlmostEqual(
+            world.blocks["rough"][2], _YELLOW[2] + _TARGET_BLOCK_Z, places=6
+        )
         self.assertTrue(next(RoughnessGuidedRegrasp.success(_ctx(world))))
 
     def test_expert_parks_smooth_then_grasps_rough(self) -> None:
@@ -335,7 +345,9 @@ class RoughnessGuidedRegraspTests(unittest.TestCase):
             self.assertAlmostEqual(got, expected, places=6)
         self.assertAlmostEqual(world.blocks["rough"][0], _YELLOW[0], places=6)
         self.assertAlmostEqual(world.blocks["rough"][1], _YELLOW[1], places=6)
-        self.assertAlmostEqual(world.blocks["rough"][2], _YELLOW[2] + 0.01, places=6)
+        self.assertAlmostEqual(
+            world.blocks["rough"][2], _YELLOW[2] + _TARGET_BLOCK_Z, places=6
+        )
         self.assertTrue(next(RoughnessGuidedRegrasp.success(_ctx(world))))
 
 

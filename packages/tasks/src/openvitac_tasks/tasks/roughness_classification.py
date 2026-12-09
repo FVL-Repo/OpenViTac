@@ -38,13 +38,14 @@ _BLOCK_STANDBY_POS = (0.30, 0.25, 0.004)
 # UIPC floor (z = 0) and the plate box just above the table top.
 _TABLE_SUPPORT_BOX = ((0.0, 0.0, 0.0013), (0.3, 0.3, 0.0012))
 _PLATE_SUPPORT_BOX = ((0.0, 0.0, 0.0033), (0.04, 0.04, 0.0027))
-_GRASP_HEIGHT = 0.035
+_GRASP_HEIGHT = 0.055
 # Neither cuboid USD authors a mass density; 1e3 kg/m^3 is the PhysX default
 # and the UIPC bridge default, so the explicit value only pins the path.
 _BLOCK_DENSITY = 1.0e3
 _APPROACH_CLEARANCE = 0.05
 _LIFT_HEIGHT = 0.05
-_TARGET_BLOCK_Z = 0.01
+# Plate top is tz + 6 mm (world 8 mm); release 1.5 mm above it.
+_TARGET_BLOCK_Z = 0.0075
 _SUCCESS_XY_TOLERANCE = 0.04
 _SUCCESS_Z_TOLERANCE = 0.01
 _SUCCESS_Z_AXIS_DOT = 0.965

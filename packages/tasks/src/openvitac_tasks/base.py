@@ -118,6 +118,7 @@ class Task:
     required_capabilities: frozenset[GripperCapability] = frozenset({"binary_close"})
     joint_pos: dict[str, float] | None = None  # None = embodiment default
     settle_steps: int = 20  # pre-rollout physics steps; 0 = legacy no-settle
+    timeout_s: float = 20.0  # simulated-second cap; sim converts from dt
     randomizer: Callable[[Task, int], EpisodeRandomization] | None = field(
         default=None, repr=False, compare=False
     )
@@ -127,6 +128,11 @@ class Task:
             raise ValueError(
                 f"task {self.name!r} settle_steps must be non-negative, "
                 f"got {self.settle_steps}"
+            )
+        if self.timeout_s <= 0.0:
+            raise ValueError(
+                f"task {self.name!r} timeout_s must be positive, "
+                f"got {self.timeout_s}"
             )
         if self.sensors is _AUTO_SENSORS:
             object.__setattr__(

@@ -21,7 +21,6 @@ from openvitac_tasks import TaskName
 
 _DT = 1 / 120
 _DEFAULT_RECORD_EVERY = 2
-_DEFAULT_EVAL_STEPS = 2000
 
 
 def eval_cmd(
@@ -29,7 +28,7 @@ def eval_cmd(
     *,
     policy: str = "expert",
     out: Path = Path("eval_output"),
-    steps: int = _DEFAULT_EVAL_STEPS,
+    steps: int | None = None,
     seed: int = 0,
     seeds: str | None = None,
     episodes: int | None = None,
@@ -54,7 +53,7 @@ def eval_cmd(
     - ``ws://host:port`` or ``wss://host:port``: OpenPI WebSocket inference server.
     - ``module.path:callable``: user Python callable, class, or policy object.
     """
-    if steps < 1:
+    if steps is not None and steps < 1:
         raise ValueError(f"--steps must be at least 1, got {steps}")
     if record_every <= 0:
         raise ValueError(f"--record-every must be positive, got {record_every}")

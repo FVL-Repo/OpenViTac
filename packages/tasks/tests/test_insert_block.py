@@ -90,7 +90,7 @@ class _Gripper:
                         (0.0, 0.0, 0.0, 1.0),
                     )
                 world.holding = None
-        elif qpos != self._qpos:
+        elif qpos in _CLOSE_Q_BY_BLOCK.values() and qpos != self._qpos:
             world.events.append(("close", qpos))
             world.holding = world.block.prim_path
         self._qpos = qpos

@@ -545,7 +545,7 @@ class EpisodeRunner:
         sim_cfg: Any,
         *,
         policy: Policy,
-        max_steps: int,
+        max_steps: int | None = None,
         record_every: int = 2,
         settle_steps: int | None = None,
         settle_converge: bool = False,

@@ -35,7 +35,7 @@ _PARK_BY_SIDE = {
     "right": (0.30, -0.30, 0.004),
 }
 _SIDES = ("left", "right")
-_GRASP_HEIGHT = 0.035
+_GRASP_HEIGHT = 0.055
 # UIPC fixed supports mirror the table and the yellow plate the rough block is
 # released onto (box centres/half extents are actor-local metres; the tops sit
 # on the authored world z = 2.5 mm table and 8 mm plate, like
@@ -51,7 +51,8 @@ _APPROACH_CLEARANCE = 0.05
 # block top.
 _TRANSIT_CLEARANCE = 0.09
 _LIFT_HEIGHT = 0.05
-_TARGET_BLOCK_Z = 0.01
+# Plate top is tz + 6 mm (world 8 mm); release 1.5 mm above it.
+_TARGET_BLOCK_Z = 0.0075
 _SUCCESS_XY_TOLERANCE = 0.04
 _SUCCESS_Z_TOLERANCE = 0.01
 _SUCCESS_Z_AXIS_DOT = 0.965
@@ -281,5 +282,6 @@ RoughnessGuidedRegrasp = Task(
     instruction="Find the rough block by touch and place it on the yellow plate.",
     expert=_RegraspPolicy,
     success=_success,
+    timeout_s=25.0,
     randomizer=_randomize,
 )

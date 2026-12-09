@@ -70,8 +70,6 @@ _DEFAULT_SETTLE_STEPS = 20
 _SETTLE_WINDOW = 5
 _SETTLE_POS_EPS_M = 1e-4
 _SETTLE_ROT_EPS_RAD = 1e-3
-# Safety cap for a scripted expert; hitting it records outcome="timeout".
-_DEFAULT_EXPERT_STEPS = 2000
 
 _tactile_config = tactile_config
 _tactile_meta = tactile_meta
@@ -219,6 +217,7 @@ def _validate_run_parameters(
     no_video: bool,
     expert: bool,
     record_every: int,
+    timeout_s: float = 20.0,
 ) -> int:
     """Validate CLI run parameters before the app launches; return the step budget.
 
@@ -232,7 +231,7 @@ def _validate_run_parameters(
     limit = (
         steps
         if steps is not None
-        else (_DEFAULT_EXPERT_STEPS if expert else _DEFAULT_STEPS)
+        else (sim.steps_for_timeout(timeout_s, _DT) if expert else _DEFAULT_STEPS)
     )
     if steps is not None and steps < 1:
         raise ValueError(f"--steps must be at least 1, got {steps}")
@@ -323,11 +322,11 @@ def collect(
 ) -> None:
     """Collect one or more episodes in a single simulation launch.
 
-    Runs the task's scripted expert by default (with ``--steps`` acting as a
-    2000-step safety cap); pass ``--idle`` (or ``--no-expert``) for diagnostic
-    zero-motion steps with ``outcome="unknown"``. Single-episode runs write
-    ``episode.h5``, ``video.mp4``, ``collect.log``, and ``summary.json`` under a
-    timestamped directory; multi-seed batches write per-seed subdirectories
+    Runs the task's scripted expert by default (with ``--steps`` overriding the
+    task's simulated-second ``timeout_s`` cap); pass ``--idle`` (or ``--no-expert``)
+    for diagnostic zero-motion steps with ``outcome="unknown"``. Single-episode runs
+    write ``episode.h5``, ``video.mp4``, ``collect.log``, and ``summary.json`` under
+    a timestamped directory; multi-seed batches write per-seed subdirectories
     ``seed_<N>/``.
     """
     if settle_steps is not None and settle_steps < 0:
@@ -337,14 +336,15 @@ def collect(
 
     effective_expert = False if idle else expert
     seed_list = parse_seeds(seed=seed, seeds=seeds, episodes=episodes)
+    resolved_task = resolve_task(task, embodiment=embodiment, sensor=sensor)
     limit = _validate_run_parameters(
         steps=steps,
         seed=seed_list[0],
         no_video=no_video,
         expert=effective_expert,
         record_every=record_every,
+        timeout_s=resolved_task.timeout_s,
     )
-    resolved_task = resolve_task(task, embodiment=embodiment, sensor=sensor)
     scene_spec = resolved_task.scene_spec()
     tactile = bool(scene_spec.sensors)
     sim.require_tactile_worker(scene_spec.actors, tactile_worker=tactile)
@@ -362,7 +362,11 @@ def collect(
                 resolved_task,
                 sim_cfg,
                 policy=policy,
-                max_steps=limit,
+                max_steps=(
+                    steps
+                    if steps is not None
+                    else (None if effective_expert else limit)
+                ),
                 record_every=record_every,
                 settle_steps=settle_steps,
                 settle_converge=settle_converge,

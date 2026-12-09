@@ -11,7 +11,6 @@ from unittest import mock
 
 from openvitac_cli.commands import collect as collect_module
 from openvitac_cli.commands.collect import (
-    _DEFAULT_EXPERT_STEPS,
     _DEFAULT_STEPS,
     _open_scene,
     _validate_run_parameters,
@@ -64,7 +63,18 @@ class ValidateRunParametersTests(unittest.TestCase):
                 expert=True,
                 record_every=2,
             ),
-            _DEFAULT_EXPERT_STEPS,
+            2400,
+        )
+        self.assertEqual(
+            _validate_run_parameters(
+                steps=None,
+                seed=0,
+                no_video=False,
+                expert=True,
+                record_every=2,
+                timeout_s=25.0,
+            ),
+            3000,
         )
 
     def test_zero_steps_is_rejected(self) -> None:

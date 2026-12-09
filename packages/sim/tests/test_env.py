@@ -13,7 +13,7 @@ from unittest import mock
 
 import numpy as np
 
-from openvitac_sim import Env, StepLimitExceeded
+from openvitac_sim import Env, StepLimitExceeded, steps_for_timeout
 from openvitac_spec import ToolGeometry
 from openvitac_tasks import TASKS
 
@@ -210,6 +210,30 @@ class EnvUnitTests(unittest.TestCase):
                 self.assertFalse(scenes[1].closed)
                 self.assertEqual(obs1.physics_step, 0)
             self.assertTrue(scenes[1].closed)
+
+    def test_steps_for_timeout_and_env_default(self) -> None:
+        self.assertEqual(steps_for_timeout(20.0, 1.0 / 120.0), 2400)
+        self.assertEqual(steps_for_timeout(25.0, 1.0 / 120.0), 3000)
+        self.assertEqual(steps_for_timeout(20.0, 1.0 / 60.0), 1200)
+        with self.assertRaises(ValueError):
+            steps_for_timeout(0.0, 1.0 / 120.0)
+        with self.assertRaises(ValueError):
+            steps_for_timeout(20.0, 0.0)
+
+        sim_120 = cast(Any, SimpleNamespace(dt=1.0 / 120.0))
+        sim_60 = cast(Any, SimpleNamespace(dt=1.0 / 60.0))
+        with (
+            mock.patch("openvitac_sim.env._seed_runtime", side_effect=lambda s: s),
+            mock.patch("openvitac_sim.scene.Scene", side_effect=_FakeEnvScene),
+        ):
+            with Env(TASKS["weight_classification"], sim_120) as env_wc:
+                self.assertEqual(env_wc.max_steps, 2400)
+            with Env(TASKS["roughness_guided_regrasp"], sim_120) as env_rr:
+                self.assertEqual(env_rr.max_steps, 3000)
+            with Env(TASKS["weight_classification"], sim_60) as env_wc60:
+                self.assertEqual(env_wc60.max_steps, 1200)
+            with Env(TASKS["roughness_guided_regrasp"], sim_60) as env_rr60:
+                self.assertEqual(env_rr60.max_steps, 1500)
 
     def test_scene_close_stops_and_clears_sim_context(self) -> None:
         from openvitac_sim.scene import Scene

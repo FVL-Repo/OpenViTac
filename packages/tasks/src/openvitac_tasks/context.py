@@ -25,6 +25,7 @@ from openvitac_spec import Actor, Quat, ToolGeometry, Vec3
 from .expert import ArmHandle, ExpertWorld, TaskLogger
 from .motion import GRASP_OVERTRAVEL
 from .steps import (
+    DEFAULT_OPEN_RAMP_TICKS,
     CloseTo,
     MoveEeTo,
     MoveToolTo,
@@ -169,9 +170,14 @@ class TaskContext:
             width = actor
         return CloseTo(width, overtravel=overtravel, hold_ticks=hold_ticks)
 
-    def open_gripper(self, *, hold_ticks: int = DEFAULT_TICKS) -> Step:
-        """Command the embodiment's fully open gripper target."""
-        return OpenGripper(hold_ticks=hold_ticks)
+    def open_gripper(
+        self,
+        *,
+        hold_ticks: int = DEFAULT_TICKS,
+        ramp_ticks: int = DEFAULT_OPEN_RAMP_TICKS,
+    ) -> Step:
+        """Smoothly open the gripper to the embodiment's open target, then hold."""
+        return OpenGripper(hold_ticks=hold_ticks, ramp_ticks=ramp_ticks)
 
     def wait(self, ticks: int) -> Step:
         """Hold the current command unchanged for ``ticks`` ticks."""

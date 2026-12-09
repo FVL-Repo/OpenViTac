@@ -226,6 +226,25 @@ class TaskHardwareDefaultsTests(unittest.TestCase):
                     f"missing prim {root_path}{rel} in franka_robotiq_xense.usda",
                 )
 
+    def test_task_timeout_s_defaults_and_validation(self) -> None:
+        from openvitac_spec import CameraSpec
+        from openvitac_tasks import Task
+
+        self.assertEqual(TASKS["weight_classification"].timeout_s, 20.0)
+        self.assertEqual(TASKS["roughness_guided_regrasp"].timeout_s, 25.0)
+        self.assertEqual(TASKS["pull_drawer"].timeout_s, 25.0)
+        with self.assertRaisesRegex(ValueError, "timeout_s"):
+            Task(
+                name="bad_timeout",
+                cameras=(CameraSpec("/World/Camera", "head", 32, 24),),
+                actors=TASKS["weight_classification"].actors,
+                instruction="test",
+                expert=TASKS["weight_classification"].expert,
+                success=TASKS["weight_classification"].success,
+                sensors=(),
+                timeout_s=0.0,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

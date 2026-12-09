@@ -307,4 +307,5 @@ PullDrawer = Task(
     instruction="Grasp the upper drawer handle and pull the upper drawer open.",
     expert=_PullPolicy,
     success=_success,
+    timeout_s=25.0,
 )
