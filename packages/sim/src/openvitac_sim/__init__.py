@@ -1,38 +1,10 @@
-"""openvitac_sim: sim primitives. The only package allowed to import isaaclab/omni/pxr.
-
-isaaclab-dependent submodules (``spawn``/``robot``/``scene``) are lazy-loaded via
-PEP 562 ``__getattr__``, re-exported from :mod:`openvitac_sim._lazy`: importing this
-package never touches isaaclab before the app is up.  ``spec`` and ``sensors`` are
-isaaclab-free and import eagerly.
-"""
+"""openvitac_sim: IsaacLab simulation primitives and Env wrapper."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ._lazy import __getattr__ as __getattr__
-from .app import launch
-from .assets import asset, assets_root
-from .authority import require_tactile_worker
-from .env import (
-    Env,
-    EnvObservation,
-    EnvTask,
-    StepResult,
-    prepare_episode_scene,
-    steps_for_timeout,
-)
-from .sensors import (
-    AttachmentBody,
-    GripperKind,
-    GsMiniCfg,
-    NeoteCfg,
-    SensorCfg,
-    SensorVariant,
-    SettleProtocol,
-    XenseWSCfg,
-)
-from .spec import (
+from openvitac_spec import (
     FRANKA_PANDA_GSMINI,
     FRANKA_PANDA_XENSE,
     FRANKA_ROBOTIQ_XENSE,
@@ -54,6 +26,19 @@ from .spec import (
     XenseWSSensor,
 )
 
+from ._lazy import __getattr__ as __getattr__
+from .app import launch
+from .assets import asset, assets_root
+from .authority import require_tactile_worker
+from .env import (
+    Env,
+    EnvObservation,
+    EnvTask,
+    StepResult,
+    prepare_episode_scene,
+    steps_for_timeout,
+)
+
 if TYPE_CHECKING:
     from .robot import RobotArm, assemble_robot
     from .scene import Scene, SceneObservation, StepLimitExceeded
@@ -71,7 +56,6 @@ __all__ = [
     "FRANKA_PANDA_XENSE",
     "FRANKA_ROBOTIQ_XENSE",
     "Actor",
-    "AttachmentBody",
     "CameraSpec",
     "DepthCameraCfg",
     "EmbodimentSpec",
@@ -79,13 +63,10 @@ __all__ = [
     "EnvObservation",
     "EnvTask",
     "FixedJoint",
-    "GripperKind",
-    "GsMiniCfg",
     "GsMiniSensor",
     "Joint",
     "LightSpec",
     "MountSpec",
-    "NeoteCfg",
     "PinholeIntrinsics",
     "PrismaticJoint",
     "RevoluteJoint",
@@ -95,12 +76,8 @@ __all__ = [
     "SceneObservation",
     "SceneSpec",
     "SensorBinding",
-    "SensorCfg",
-    "SensorVariant",
-    "SettleProtocol",
     "StepLimitExceeded",
     "StepResult",
-    "XenseWSCfg",
     "XenseWSSensor",
     "assemble_robot",
     "asset",

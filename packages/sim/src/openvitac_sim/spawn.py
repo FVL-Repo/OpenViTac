@@ -23,7 +23,7 @@ from isaaclab.sim.spawners.lights import LightCfg
 from isaaclab_physx.sim.schemas import PhysxRigidBodyCfg
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
-from .spec import FixedJoint, Joint, PrismaticJoint, RevoluteJoint
+from openvitac_spec import FixedJoint, Joint, PrismaticJoint, RevoluteJoint
 
 _IDENTITY_XYZW = (0.0, 0.0, 0.0, 1.0)
 

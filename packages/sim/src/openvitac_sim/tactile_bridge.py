@@ -1,8 +1,8 @@
-"""Sim-side adapter between sensors/scene and the isolated tactile runtime.
+"""Sim-side adapter between scene actors/pads and the isolated tactile runtime.
 
 This module is import-safe before the Isaac app launches: it imports only pure
-``openvitac_tactile`` data/client modules and the pure ``sensors``/``spec``
-dataclasses.  The worker is the only process that may import pyuipc.
+``openvitac_tactile`` and ``openvitac_spec`` dataclasses. The worker is the only
+process that may import pyuipc.
 """
 
 from __future__ import annotations
@@ -15,17 +15,9 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
+from openvitac_spec import Actor
 from openvitac_tactile.client import TactileRuntime
-from openvitac_tactile.config import (
-    ObjectCfg,
-    PadCfg,
-    PadFrameCfg,
-    PadGeometryCfg,
-    PadMaterialCfg,
-    ResetCfg,
-    Side,
-    TactileCfg,
-)
+from openvitac_tactile.config import ObjectCfg, PadCfg, TactileCfg
 from openvitac_tactile.observation import (
     ObjectObservation,
     PadObservation,
@@ -44,8 +36,6 @@ from openvitac_tactile.softworld import (
 )
 
 from .assets import asset
-from .sensors import GsMiniCfg, SensorVariant, XenseWSCfg
-from .spec import Actor
 
 
 def _actor_name(prim_path: str) -> str:
@@ -186,155 +176,6 @@ def objects_from_actors(actors: Iterable[Actor]) -> tuple[ObjectCfg, ...]:
     return tuple(out)
 
 
-def _other_side(value: str, src: str, dst: str) -> str:
-    if src not in value:
-        raise ValueError(f"cannot derive {dst} from {value!r}")
-    return value.replace(src, dst)
-
-
-def _pad_for_side(
-    sensor: GsMiniCfg | XenseWSCfg,
-    *,
-    side: Side,
-    gelpad_prim_path: str,
-    body_name: str,
-    body_prim_path: str,
-) -> PadCfg:
-    base_name = sensor.name
-    for suffix in ("_left", "_right"):
-        if base_name.endswith(suffix):
-            base_name = base_name[: -len(suffix)]
-            break
-    gsmini = isinstance(sensor, GsMiniCfg)
-    return PadCfg(
-        side=side,
-        name=f"{base_name}_{side}",
-        gelpad_prim_path=gelpad_prim_path,
-        frame=PadFrameCfg(
-            body_name=body_name,
-            body_prim_path=body_prim_path,
-            pos=(0.0, 0.0, 0.0),
-            rot_xyzw=(0.0, 0.0, 0.0, 1.0),
-            back_axis="z" if gsmini else "y",
-            back_is_min=True if gsmini else None,
-        ),
-        geometry=(
-            PadGeometryCfg(
-                kind="tet_mesh",
-                mesh_path=asset("embodiment/gsmini_gelpad_tet.npz"),
-            )
-            if gsmini
-            else PadGeometryCfg()
-        ),
-        material=PadMaterialCfg(
-            youngs_mpa=sensor.youngs,
-            constraint_strength=sensor.strength,
-        ),
-        image_width=sensor.width,
-        image_height=sensor.height,
-        marker_rows=sensor.marker_rows,
-        marker_cols=sensor.marker_cols,
-        render_kinds=tuple(
-            kind
-            for kind in sensor.data_types
-            if kind
-            in (
-                "rgb",
-                "marker_rgb",
-                "depth",
-                "gel_particle",
-                "force_field",
-                "force_field_img",
-            )
-        ),
-    )
-
-
-def tactile_cfg_from_sensor(
-    sensor: SensorVariant,
-    *,
-    objects: Iterable[ObjectCfg] = (),
-    include_uipc_fingers: bool = False,
-) -> TactileCfg:
-    """Map a ``GsMiniCfg``/``XenseWSCfg``-style sensor into two pads.
-
-    Task specs declare the left sensor only (``..._left``).  The right pad is
-    derived by replacing the ``left`` path/body tokens with ``right``; both
-    pads share E/strength/dimensions.  If a future spec already declares a
-    right-side token, the missing side is derived instead of duplicating the
-    existing right pad.  A declaration containing both left and right tokens
-    is ambiguous and rejected.
-
-    The pad rest frame position/rotation is deliberately identity placeholder; real
-    calibration from the robot body/USD is derived at Scene bind time.
-    """
-    parts = (
-        sensor.prim_path,
-        sensor.gelpad_prim_path,
-        sensor.attachment_body.name,
-        sensor.attachment_body.prim_path,
-    )
-    has_left = any("left" in part for part in parts)
-    has_right = any("right" in part for part in parts)
-    if has_left and has_right:
-        raise ValueError(
-            "sensor declaration contains both left and right tokens; "
-            "provide an explicit pads pair in a future extension"
-        )
-    if not has_left and not has_right:
-        raise ValueError(
-            "sensor declaration has no left/right token to derive the other pad"
-        )
-    src, dst = ("left", "right") if has_left else ("right", "left")
-    declared_gelpad = sensor.gelpad_prim_path
-    declared_body = sensor.attachment_body.name
-    declared_body_path = sensor.attachment_body.prim_path
-    derived_gelpad = _other_side(declared_gelpad, src, dst)
-    derived_body = _other_side(declared_body, src, dst)
-    derived_body_path = _other_side(declared_body_path, src, dst)
-    left_gelpad, right_gelpad = (
-        (declared_gelpad, derived_gelpad)
-        if src == "left"
-        else (derived_gelpad, declared_gelpad)
-    )
-    left_body, right_body = (
-        (declared_body, derived_body)
-        if src == "left"
-        else (derived_body, declared_body)
-    )
-    left_body_path, right_body_path = (
-        (declared_body_path, derived_body_path)
-        if src == "left"
-        else (derived_body_path, declared_body_path)
-    )
-    pads = (
-        _pad_for_side(
-            sensor,
-            side="left",
-            gelpad_prim_path=left_gelpad,
-            body_name=left_body,
-            body_prim_path=left_body_path,
-        ),
-        _pad_for_side(
-            sensor,
-            side="right",
-            gelpad_prim_path=right_gelpad,
-            body_name=right_body,
-            body_prim_path=right_body_path,
-        ),
-    )
-    settle = sensor.settle
-    return TactileCfg(
-        enabled=True,
-        pads=pads,
-        objects=tuple(objects),
-        include_uipc_fingers=include_uipc_fingers,
-        reset=ResetCfg(
-            settle_max_steps=(settle.max_steps if settle is not None else 0),
-        ),
-    )
-
-
 def _T_from_pose(
     pos: npt.NDArray[np.floating[Any]], quat_xyzw: npt.NDArray[np.floating[Any]]
 ) -> npt.NDArray[np.float64]:
@@ -450,32 +291,6 @@ class TactileBridge:
             obj.name: ObjectHandle(uid=i, name=obj.name, index=i)
             for i, obj in enumerate(self._cfg.objects)
         }
-
-    @classmethod
-    def from_sensor(
-        cls,
-        sensor: SensorVariant,
-        *,
-        objects: Iterable[ObjectCfg] = (),
-        run_id: str,
-        group_id: str = "0",
-        check_uipc: bool = True,
-        include_uipc_fingers: bool = False,
-    ) -> TactileBridge:
-        return cls(
-            tactile_cfg_from_sensor(
-                sensor,
-                objects=objects,
-                include_uipc_fingers=include_uipc_fingers,
-            ),
-            run_id=run_id,
-            group_id=group_id,
-            check_uipc=check_uipc,
-        )
-
-    @property
-    def cfg(self) -> TactileCfg:
-        return self._cfg
 
     @property
     def episode_cfg(self) -> TactileCfg:
@@ -898,5 +713,4 @@ __all__ = [
     "body_pose_to_T",
     "finger_sample_from_body_poses",
     "objects_from_actors",
-    "tactile_cfg_from_sensor",
 ]

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any, Literal, cast
@@ -34,8 +34,11 @@ from pxr import Gf, Usd, UsdGeom
 
 from openvitac_spec import (
     ActorPose,
+    CameraSpec,
+    DepthCameraCfg,
     EmbodimentSpec,
     Joint,
+    LightSpec,
     SceneSpec,
     SensorBinding,
     SettleProtocol,
@@ -52,7 +55,6 @@ from .gelpad_visual import (
     GelpadVisual,
     find_gelpad_mesh,
     find_rigid_ancestor,
-    visual_update_due,
 )
 from .robot import assemble_robot, resolve_joint_pos
 from .sensor import (
@@ -75,7 +77,6 @@ from .spawn import (
     spawn_static,
     sync_kinematic_proxy,
 )
-from .spec import CameraSpec, DepthCameraCfg, LightSpec
 from .tactile_bridge import (
     PadSurface,
     TactileBridge,
@@ -306,18 +307,6 @@ class StepLimitExceeded(RuntimeError):
     Raised by :meth:`Scene.step` when :meth:`Scene.set_step_limit` has been armed;
     callers treat it as a rollout that ran out of budget (``outcome="timeout"``).
     """
-
-
-def recorded_step_indices(steps: int, every: int) -> tuple[int, ...]:
-    """0-based physics-step indices at which a throttled step sink emits.
-
-    ``every=1`` records every step. The first step is always recorded, so
-    ``steps=5, every=2`` yields ``(0, 2, 4)``: three frames whose timestamps are
-    ``index * sim_dt_us`` (0, 16666, 33332 μs for the 120 Hz sim).
-    """
-    if every <= 0:
-        raise ValueError(f"record cadence must be positive, got {every}")
-    return tuple(index for index in range(steps) if index % every == 0)
 
 
 @dataclass(frozen=True)
@@ -703,8 +692,6 @@ class Scene:
         self._uipc_fem_visuals: dict[str, GelpadVisual] = {}
         self._reset_done = False
         self._settled = False
-        self._step_sink: Callable[[SceneObservation], None] | None = None
-        self._step_every = 1
         # 0-based index of the last completed physics step; stamped into the
         # observation so frame timestamps track physics time, not frame number.
         self._last_step_index = 0
@@ -1175,8 +1162,6 @@ class Scene:
             return SettleResult(requested_steps=0, executed_steps=0)
         if self._step_limit is not None:
             raise RuntimeError("Scene.settle() must run before set_step_limit()")
-        previous_sink = self._step_sink
-        self._step_sink = None
         executed = 0
         converged: bool | None = None if window is None else False
         max_pos_delta: float | None = None
@@ -1208,7 +1193,6 @@ class Scene:
                     converged = True
                     break
         finally:
-            self._step_sink = previous_sink
             self._steps_taken = 0
             self._last_step_index = 0
         self._settled = True
@@ -1234,25 +1218,6 @@ class Scene:
             self._sim.render()
             self._update_cameras()
 
-    def set_step_sink(
-        self,
-        sink: Callable[[SceneObservation], None] | None,
-        *,
-        every: int = 1,
-    ) -> None:
-        """Register ``sink`` to receive ``read()`` after every ``every``-th step.
-
-        ``None`` removes it. ``every=1`` records every physics step; ``every=2``
-        records physics steps 0, 2, 4, ... (0-based indices, i.e. the first step
-        is always recorded). Physics still advances every step either way. This
-        is how the collector records a scripted expert frame by frame; it
-        installs its own sink for the duration of a run.
-        """
-        if every <= 0:
-            raise ValueError(f"sink cadence must be positive, got {every}")
-        self._step_sink = sink
-        self._step_every = every
-
     def set_step_limit(self, limit: int | None) -> None:
         """Cap subsequent :meth:`step` calls and reset the step counter.
 
@@ -1271,10 +1236,6 @@ class Scene:
             raise RuntimeError("Scene.step() requires Scene.reset() first")
         if self._step_limit is not None and self._steps_taken >= self._step_limit:
             raise StepLimitExceeded(f"scene step limit of {self._step_limit} reached")
-        recording = self._step_sink is not None
-        record_frame = visual_update_due(
-            self._steps_taken, self._step_every, recording=recording
-        )
         # Joint targets reach PhysX only through write_data_to_sim (it runs the
         # actuator compute/submit); Articulation.update(dt) is read-only. Without this
         # call every staged target is dropped and the arm just settles under gravity.
@@ -1314,7 +1275,7 @@ class Scene:
             self._tactile_state = self._tactile_bridge.exchange_staged()
             if self._tactile_state is not None:
                 self._sync_uipc_proxies()
-                self._visual_due = record_frame
+                self._visual_due = True
                 published = self._build_tick_snapshot(
                     body_names, body_rows, step_index=self._steps_taken
                 )
@@ -1339,8 +1300,6 @@ class Scene:
         # that index (via read()) so frame timestamps use physics time.
         self._last_step_index = self._steps_taken
         self._steps_taken += 1
-        if record_frame and self._step_sink is not None:
-            self._step_sink(self.read())
 
     def _sync_uipc_proxies(self) -> None:
         """Publish UIPC object poses and deformed FEM surfaces to PhysX proxies."""
@@ -1449,31 +1408,6 @@ class Scene:
             tactile_objects=self._tactile_frame_objects,
             physics_step=self._last_step_index,
         )
-
-    def collect(
-        self,
-        sink: Callable[[SceneObservation], None],
-        *,
-        steps: int,
-        every: int = 1,
-    ) -> int:
-        """Step ``steps`` times, handing every ``every``-th observation to ``sink``.
-
-        Physics still advances every step; ``every`` only throttles recording
-        (default 1 = record every step). This is a thin driver over the same
-        per-step sink used by scripted experts; an already-registered sink (and
-        its cadence) is restored when the run ends.
-        """
-        previous_sink = self._step_sink
-        previous_every = self._step_every
-        self.set_step_sink(sink, every=every)
-        try:
-            for _ in range(steps):
-                self.step()
-        finally:
-            self._step_sink = previous_sink
-            self._step_every = previous_every
-        return steps
 
     def close(self) -> None:
         """Stop the tactile worker and tear down the simulation context; idempotent."""
