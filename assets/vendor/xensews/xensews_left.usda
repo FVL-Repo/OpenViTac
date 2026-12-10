@@ -1,0 +1,89 @@
+#usda 1.0
+(
+    doc = """XenseWS tactile sensor case, gel pad and finger-side bracket, in a sensor frame.
+
+Frame (metres, right-handed): +x points along the finger (feed, away from the wrist),
++y points at the object (the gel contact face normal), +z is the pad width.
+
+The case and the gel are the XenseWS parts (XenseCase.usd / XensePad.usd) with the
+29.366 x 17.476 x 2.082 mm beveled gelpad.  The gel contact face is flush with the
+case nose -- the reading validated on franka_panda_xense.usda -- and the gel sits
+inside the shell pocket.  Behind the case a 4.8 mm bracket plate stands in for the
+printed adapter that bolts the shell to the gripper finger; it carries no collision,
+and neither does the shell: the only contact body in this asset is the invisible
+``pad_proxy``, which bounds the gel contact face exactly.  The shell is deliberately
+collider-free -- a housing that collides is what welded the old asset shut.
+"""
+    defaultPrim = "XenseWS_left"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "XenseWS_left"
+{
+    def Xform "body"
+    {
+
+        def Xform "case" (
+            prepend payload = @../../embodiment/XenseCase.usd@
+        )
+        {
+            float3 xformOp:scale = (0.01, 0.01, 0.01)
+            double3 xformOp:translate = (-0.032334944, -0.022617901, -0.028281500)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+
+            # The printed shell ships with a collider.  It sits around the finger and
+            # the gel, so an object would hit the housing centimetres before the pad:
+            # only the pad proxy may carry contact on this gripper.
+            over "body_mesh"
+            (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                bool physics:collisionEnabled = 0
+            }
+        }
+
+        def Xform "gelpad" (
+            prepend payload = @../../embodiment/XensePad.usd@
+        )
+        {
+            quatf xformOp:orient = (0.70710678, -0.70710678, 0, 0)
+            double3 xformOp:translate = (0, -0.002000000, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+            def Camera "Camera"
+            {
+                float2 clippingRange = (0.024, 0.034)
+                float focalLength = 20
+                float horizontalAperture = 11.4
+                float verticalAperture = 19.9
+                matrix4d xformOp:transform = ( (0, -1, 0, 0), (-1, 0, 0, 0), (0, 0, -1, 0), (0, 0, -0.026, 1) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+            }
+        }
+
+        def Cube "pad_proxy" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            double size = 2
+            float3 xformOp:scale = (0.014683000, 0.001041000, 0.008738000)
+            double3 xformOp:translate = (0, -0.001041000, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            token visibility = "invisible"
+        }
+
+        def Cube "bracket_plate" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            bool physics:collisionEnabled = 0
+            double size = 2
+            float3 xformOp:scale = (0.008950000, 0.013500000, 0.002400000)
+            double3 xformOp:translate = (0, -0.047032603, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            token visibility = "invisible"
+        }
+    }
+}

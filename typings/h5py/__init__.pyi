@@ -1,0 +1,43 @@
+from os import PathLike
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+
+def vlen_dtype(dt: Any) -> np.dtype[Any]: ...
+
+class AttributeManager:
+    def __getitem__(self, key: str) -> Any: ...
+    def __setitem__(self, key: str, value: Any) -> None: ...
+
+class Dataset:
+    shape: tuple[int, ...]
+    dtype: np.dtype[Any]
+
+    def __getitem__(self, key: int | slice) -> npt.NDArray[Any]: ...
+    def __setitem__(self, key: int | slice, value: Any) -> None: ...
+    def resize(
+        self, size: int | tuple[int | None, ...], axis: int | None = None
+    ) -> None: ...
+
+class Group:
+    attrs: AttributeManager
+
+    def create_dataset(
+        self,
+        name: str,
+        *,
+        data: npt.NDArray[Any] | None = ...,
+        shape: tuple[int | None, ...] | None = ...,
+        maxshape: tuple[int | None, ...] | None = ...,
+        dtype: Any = ...,
+        chunks: tuple[int, ...] | None = None,
+    ) -> Dataset: ...
+    def create_group(self, name: str) -> Group: ...
+    def get(self, key: str) -> Dataset | Group | None: ...
+    def __getitem__(self, key: str) -> Dataset | Group: ...
+
+class File(Group):
+    def __init__(self, name: str | PathLike[str], mode: str = ...) -> None: ...
+    def close(self) -> None: ...
+    def flush(self) -> None: ...
