@@ -30,8 +30,8 @@ PYTHONPATH=. uv run openvitac eval insert_USB \
   `tactile_gel_particle`, `tactile_force_field`, `tactile_force_field_img`
 - `obs.instruction`: task prompt string
 
-Actions returned from `act(obs)` can be an `(8,)` joint target `[7 arm, gripper]`
-or an `(8,)` action matching `env.step(...)`.
+Actions returned from `act(obs)` can be an `(8,)` joint target `[7 arm, 1 gripper]`
+or a Cartesian `Action` (`ee_pos`, `ee_quat`, `gripper_qpos`) matching `env.step(...)`.
 
 ---
 

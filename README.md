@@ -150,7 +150,7 @@ Each episode writes a self-contained HDF5 v2 trajectory (`episode.h5`), preview 
 <summary><strong>HDF5 v2 schema overview</strong></summary>
 
 ```text
-root attrs: schema_version=2, task_id, sim_dt, seed, instruction, outcome, image_encoding="jpeg_rgb"
+root attrs: schema_version=2, episode_id, task_id, sim_dt, seed, instruction, outcome, image_encoding="jpeg_rgb"
 ├── step                             (T,) int64
 ├── timestamp_us                     (T,) int64
 ├── embodiment/
@@ -200,6 +200,8 @@ OpenViTac/
 ├── examples/
 │   ├── policies/    # Custom Python policy, OpenPI mock server, HDF5 reader examples
 │   └── training/    # Self-contained OpenVTLA / pi0.5 LeRobot conversion, training, serving
+├── docs/            # Paper figures and media assets
+├── typings/         # Type stubs for h5py and pxr
 └── assets/          # Robot, tactile gelpad, and object USD/tet meshes
 ```
 

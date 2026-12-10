@@ -164,7 +164,7 @@ def main() -> None:
             / args.model
             / task
             / args.exp_name
-            / str(config.num_train_steps - 1)
+            / str(config.num_train_steps)
         )
         policy = policy_config.create_trained_policy(config, ckpt_dir)
         server = websocket_policy_server.WebsocketPolicyServer(

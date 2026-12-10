@@ -66,7 +66,7 @@ CUDA_VISIBLE_DEVICES=0,1,2,3 uv run --project examples/training/openpi_runtime t
 
 ```bash
 uv run --project examples/training/openpi_runtime python examples/training/run.py serve \
-  --task insert_USB --model openvtla --checkpoint outputs/training/openvtla/insert_USB/run1/9999 \
+  --task insert_USB --model openvtla --checkpoint outputs/training/openvtla/insert_USB/run1/10000 \
   --host 0.0.0.0 --port 8000
 ```
 
