@@ -78,7 +78,6 @@ from .spawn import (
     sync_kinematic_proxy,
 )
 from .tactile_bridge import (
-    PadSurface,
     TactileBridge,
     body_pose_to_T,
     finger_sample_from_body_poses,
@@ -318,18 +317,10 @@ class SceneObservation:
     joint_vel: npt.NDArray[np.floating]
     action: npt.NDArray[np.floating]  # joint-position target, joint_pos column order
     tactile: TactileObservation | None = None
-    # Exactly the poses the imaging pass consumed this frame, so a recording
-    # can replay the renderer offline bit-for-bit: pad side -> world <- camera,
-    # contact object name -> world <- object.
+    # Per-frame pad camera world poses (side -> 4x4 world <- camera).
     tactile_cameras: Mapping[str, npt.NDArray[np.float64]] = field(
         default_factory=dict
     )
-    tactile_objects: Mapping[str, npt.NDArray[np.float64]] = field(
-        default_factory=dict
-    )
-    # 0-based index of the physics step that produced this frame. Timestamps are
-    # this index * sim_dt, not the recorded-frame number * sim_dt: at the default
-    # every=2 the two differ by the recording cadence.
     physics_step: int = 0
 
 
@@ -552,9 +543,6 @@ class _SceneBuilder:
         prim = stage.GetPrimAtPath(prim_path)
         if not prim.IsValid() or not prim.IsA(UsdGeom.Camera):
             raise RuntimeError(f"missing authored pad camera {prim_path!r}")
-        self._scene._tactile_depth_specs[spec.side] = (
-            self._scene._authored_depth_cfg(prim_path, spec.width, spec.height)
-        )
         return CameraId(spec.side)
 
     def contact_objects(self) -> tuple[ContactObject, ...]:
@@ -703,7 +691,6 @@ class Scene:
         self._tactile_bridge: TactileBridge | None = None
         self._tactile_started = False
         self._tactile_state: TactileObservation | None = None
-        self._tactile_depth_specs: dict[str, DepthCameraCfg] = {}
         self._tactile_depth_record_sides: set[str] = {
             binding.pad_key
             for binding in spec.sensors
@@ -712,10 +699,8 @@ class Scene:
         self._tactile_sensors: dict[str, BoundSensor] = {}
         self._attached_sensors: dict[str, Sensor] = {}
         self._contact_object_paths: dict[str, str] = {}
-        self._tactile_camera_frames: dict[str, npt.NDArray[np.float64]] = {}
         self._tactile_height_maps: dict[str, npt.NDArray[np.float64]] = {}
         self._tactile_frame_cameras: dict[str, npt.NDArray[np.float64]] = {}
-        self._tactile_frame_objects: dict[str, npt.NDArray[np.float64]] = {}
         self._visual_due = False
         self._visual_changed = False
         self._optical_backend = optical_backend
@@ -809,7 +794,6 @@ class Scene:
         builder: WorldBuilder = _SceneBuilder(self)
         objects = builder.contact_objects()
         self._contact_object_paths = {str(obj.id): obj.prim_path for obj in objects}
-        self._tactile_camera_frames = {}
         for binding in registered:
             sensor = make_sensor(
                 binding.sensor.kind,
@@ -862,40 +846,9 @@ class Scene:
         bridge = self._tactile_bridge
         return bridge.episode_cfg if bridge is not None else None
 
-    @property
-    def tactile_depth_specs(self) -> Mapping[str, DepthCameraCfg]:
-        """Pad side -> authored depth calibration for pads recording depth.
-
-        Taxim-only cameras are intentionally excluded: the HDF5 metadata
-        contract pairs ``depth_camera`` with the declared ``depth`` stream.
-        """
-        return {
-            side: spec
-            for side, spec in self._tactile_depth_specs.items()
-            if side in self._tactile_depth_record_sides
-        }
-
-    def tactile_pad_world_frames(self) -> Mapping[str, npt.NDArray[np.float64]]:
-        """Pad name -> world <- pad calibration from the latest reset."""
-        bridge = self._tactile_bridge
-        if bridge is None:
-            return {}
-        return bridge.pad_world_frames
-
-    def tactile_camera_frames(self) -> Mapping[str, npt.NDArray[np.float64]]:
-        """Pad side -> camera <- pad calibration used by the imaging pass."""
-        return MappingProxyType(self._tactile_camera_frames)
-
     def tactile_height_maps(self) -> Mapping[str, npt.NDArray[np.float64]]:
         """Pad side -> the latest tick's contact height map, in millimetres."""
         return MappingProxyType(self._tactile_height_maps)
-
-    def tactile_pad_surfaces(self) -> Mapping[str, PadSurface]:
-        """Pad name -> worker rest surface (world-space, frame-vertex order)."""
-        bridge = self._tactile_bridge
-        if bridge is None:
-            return cast(dict[str, PadSurface], {})
-        return bridge.pad_surfaces_by_name
 
     def _body_ids(self, names: Sequence[str]) -> list[int]:
         """Cached body indices resolved in ``names`` order."""
@@ -1104,9 +1057,6 @@ class Scene:
             world: World = _SensorWorld(self, bindings, body_frames)
             bound = sensor.bind(world)
             self._tactile_sensors[side] = bound
-            self._tactile_camera_frames[side] = np.asarray(
-                bound.camera_from_pad, dtype=np.float64
-            )
 
     def _run_settle(self, settle: SettleProtocol) -> None:
         # TODO(tactile-stack): early-exit on marker-reference stability once the tactile
@@ -1405,7 +1355,6 @@ class Scene:
             action=action,
             tactile=self._tactile_state,
             tactile_cameras=self._tactile_frame_cameras,
-            tactile_objects=self._tactile_frame_objects,
             physics_step=self._last_step_index,
         )
 
@@ -1684,10 +1633,6 @@ class Scene:
         self._tactile_frame_cameras = {
             str(camera): camera_overrides.get(str(camera), pose.matrix)
             for camera, pose in snap.cameras.items()
-        }
-        self._tactile_frame_objects = {
-            str(body): snap.pose(body).matrix
-            for body in self._sensor_requires.objects
         }
         self._tactile_state = replace(state, **updates)
 

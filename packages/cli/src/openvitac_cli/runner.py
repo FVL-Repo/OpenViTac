@@ -7,7 +7,7 @@ import json
 import logging
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -33,10 +33,7 @@ from openvitac_data import (
     EpisodeMeta,
     Frame,
     Hdf5EpisodeWriter,
-    ObjectFrame,
-    ObjectMeta,
     PadTactileMeta,
-    PinholeIntrinsics,
     TactileFrame,
 )
 from openvitac_spec import (
@@ -47,7 +44,6 @@ from openvitac_spec import (
     SensorKind,
 )
 from openvitac_tactile.config import TactileCfg
-from openvitac_tactile.observation import TactileObservation
 from openvitac_tasks import TASKS, Task, TaskName
 
 type EmbodimentName = Literal[
@@ -115,9 +111,7 @@ def parse_seeds(
             lo = _parse_seed_int(bounds[0], seeds)
             hi = _parse_seed_int(bounds[1], seeds)
             if hi < lo:
-                raise ValueError(
-                    f"descending seed range {part!r} in --seeds {seeds!r}"
-                )
+                raise ValueError(f"descending seed range {part!r} in --seeds {seeds!r}")
             for val in range(lo, hi + 1):
                 if val not in seen:
                     seen.add(val)
@@ -131,9 +125,7 @@ def parse_seeds(
             lo = _parse_seed_int(bounds[0], seeds)
             hi = _parse_seed_int(bounds[1], seeds)
             if hi < lo:
-                raise ValueError(
-                    f"descending seed range {part!r} in --seeds {seeds!r}"
-                )
+                raise ValueError(f"descending seed range {part!r} in --seeds {seeds!r}")
             for val in range(lo, hi + 1):
                 if val not in seen:
                     seen.add(val)
@@ -153,9 +145,7 @@ def _parse_seed_int(token: str, raw_seeds: str) -> int:
     try:
         value = int(cleaned)
     except ValueError as exc:
-        raise ValueError(
-            f"invalid seed {cleaned!r} in --seeds {raw_seeds!r}"
-        ) from exc
+        raise ValueError(f"invalid seed {cleaned!r} in --seeds {raw_seeds!r}") from exc
     if value < 0:
         raise ValueError(f"--seeds values must be non-negative, got {value}")
     return value
@@ -208,198 +198,58 @@ def tactile_config(task: Task) -> TactileCfg:
     return tactile_plan_from_scene(task.scene_spec())
 
 
-def _world_to_pad_local(
-    world: npt.NDArray[np.floating[Any]],
-    pad_frame: npt.NDArray[np.floating[Any]],
-) -> npt.NDArray[np.float64]:
-    inverse = np.linalg.inv(np.asarray(pad_frame, dtype=np.float64))
-    points = np.asarray(world, dtype=np.float64).reshape(-1, 3)
-    return points @ inverse[:3, :3].T + inverse[:3, 3]
-
-
-def tactile_meta(
-    cfg: TactileCfg,
-    *,
-    pad_world_frames: Mapping[str, Any],
-    pad_surfaces: Mapping[str, Any],
-    depth_specs: Mapping[str, Any] | None = None,
-    camera_frames: Mapping[str, Any] | None = None,
-) -> tuple[tuple[PadTactileMeta, ...], tuple[ObjectMeta, ...]]:
-    """Build HDF5 ``/meta/tactile`` and ``/meta/objects`` dataclasses."""
-    from openvitac_data import DepthCameraMeta, ObjectMeta, PadTactileMeta
-    from openvitac_tactile.contact_metrics import select_contact_index
-
-    uipc_objects = [obj for obj in cfg.objects if obj.authority == "uipc"]
-    contact_index = select_contact_index(
-        [(obj.name, obj.fixed, obj.contact_object) for obj in uipc_objects]
-    )
-    contact_object = (
-        uipc_objects[contact_index].name if contact_index is not None else None
+def _pose_xyzw_to_wxyz(
+    pos: Sequence[float] | npt.NDArray[np.floating[Any]],
+    quat_xyzw: Sequence[float] | npt.NDArray[np.floating[Any]] | None = None,
+) -> npt.NDArray[np.float32]:
+    if quat_xyzw is None:
+        arr = np.asarray(pos, dtype=np.float32)
+        return np.array(
+            [arr[0], arr[1], arr[2], arr[6], arr[3], arr[4], arr[5]],
+            dtype=np.float32,
+        )
+    return np.array(
+        [
+            pos[0],
+            pos[1],
+            pos[2],
+            quat_xyzw[3],
+            quat_xyzw[0],
+            quat_xyzw[1],
+            quat_xyzw[2],
+        ],
+        dtype=np.float32,
     )
 
-    pads: list[PadTactileMeta] = []
-    for pad in cfg.pads:
-        pad_frame = pad_world_frames.get(pad.name, pad_world_frames.get(pad.side))
-        if pad_frame is None:
-            raise ValueError(f"missing calibrated world frame for pad {pad.name!r}")
-        surface = pad_surfaces.get(pad.name)
-        if surface is None:
-            raise ValueError(f"missing worker surface for pad {pad.name!r}")
-        pad_frame_array = np.asarray(pad_frame, dtype=np.float64)
-        rest_vertices = _world_to_pad_local(
-            surface.rest_vertices, pad_frame_array
-        ).astype(np.float32)
-        max_vertices = min(
-            cfg.sync.max_pad_vertices,
-            pad.geometry.max_surface_vertices,
-        )
-        if rest_vertices.shape[0] > max_vertices:
-            raise ValueError(
-                f"worker surface for pad {pad.name!r} has "
-                f"{rest_vertices.shape[0]} vertices, above {max_vertices}"
-            )
-        depth_spec = depth_specs.get(pad.side) if depth_specs is not None else None
-        pads.append(
-            PadTactileMeta(
-                side=pad.side,
-                rest_vertices=rest_vertices,
-                surface_triangles=np.asarray(surface.triangles, dtype=np.int32),
-                pad_frame=pad_frame_array,
-                youngs_mpa=pad.material.youngs_mpa,
-                strength=pad.material.constraint_strength,
-                prim_path=pad.gelpad_prim_path,
-                attachment_body=pad.frame.body_name,
-                max_vertices=max_vertices,
-                width=pad.image_width,
-                height=pad.image_height,
-                marker_rows=pad.marker_rows,
-                marker_cols=pad.marker_cols,
-                contact_object=contact_object,
-                image_streams=tuple(pad.render_kinds),
-                camera_from_pad=(
-                    np.asarray(camera_frames[pad.side], dtype=np.float64)
-                    if camera_frames is not None and pad.side in camera_frames
-                    else None
-                ),
-                depth_camera=(
-                    DepthCameraMeta(
-                        width=depth_spec.width,
-                        height=depth_spec.height,
-                        focal_length=depth_spec.focal_length,
-                        horizontal_aperture=depth_spec.horizontal_aperture,
-                        vertical_aperture=depth_spec.vertical_aperture,
-                        clipping_range=depth_spec.clipping_range,
-                        semantics=depth_spec.data_type,
-                        surface="object",
-                    )
-                    if depth_spec is not None
-                    else None
-                ),
-            )
-        )
-    objects: tuple[ObjectMeta, ...] = tuple(
-        ObjectMeta(
-            name=obj.name,
-            prim_path=obj.prim_path,
-            authority=obj.authority,
-            constitution=obj.constitution,
-            usd=obj.usd_path,
-            imaging=not obj.fixed,
-        )
-        for obj in cfg.objects
-    )
-    return tuple(pads), objects
 
-
-def _pose_is_valid(pose: Any) -> bool:
-    array = np.asarray(pose, dtype=np.float64)
-    if array.shape != (7,) or not np.all(np.isfinite(array)):
-        return False
-    return float(np.linalg.norm(array[3:7])) > 1e-12
-
-
-def tactile_payload(
-    observation: TactileObservation,
-    *,
-    timestamp_us: int,
-    object_prim_paths: Mapping[str, str] | None = None,
-    object_authorities: Mapping[str, str] | None = None,
-    pose_reader: Callable[
-        [str], tuple[tuple[float, float, float], tuple[float, float, float, float]]
-    ]
-    | None = None,
-    camera_poses: Mapping[str, npt.NDArray[np.floating[Any]]] | None = None,
-    render_poses: Mapping[str, npt.NDArray[np.floating[Any]]] | None = None,
-) -> tuple[dict[str, TactileFrame], dict[str, ObjectFrame]]:
-    """Map a live :class:`TactileObservation` to HDF5 frame payloads."""
-    pads = observation.pads
-    if not pads:
-        raise RuntimeError("tactile observation contains no pads")
-    tactile: dict[str, TactileFrame] = {}
-    for side, pad in pads.items():
-        tactile[side] = TactileFrame(
-            side=side,
-            vertices=pad.vertices,
-            n_vertices=pad.n_vertices,
-            contact_gradient=pad.contact_gradient,
-            force=pad.force,
-            force_kind=pad.force_kind,
-            contact_count=pad.contact_count,
-            min_sd_proxy_mm=pad.min_sd_proxy_mm,
-            min_sd_full_mm=pad.min_sd_full_mm,
-            tracking_error_mm=pad.tracking_error_mm,
-            seq=pad.seq,
-            age_ms=pad.age_ms,
-            stale=pad.stale,
-            valid=pad.valid,
-            finger_seq=observation.finger_seq,
-            physx_step=observation.physx_step,
-            finger_age_ms=observation.finger_age_ms,
-            finger_stale=observation.finger_stale,
-            timestamp_us=timestamp_us,
-            contact_min_sd_mm=pad.contact_min_sd_mm,
-            contact_vertices=pad.contact_vertices,
-            camera_pose=(
-                np.asarray(camera_poses[side], dtype=np.float64)
-                if camera_poses is not None and side in camera_poses
-                else None
-            ),
-            depth=observation.tactile_depth.get(side),
-            rgb=observation.tactile_rgb.get(side),
-            marker_rgb=observation.tactile_marker_rgb.get(side),
-            gel_particle=observation.tactile_gel_particle.get(side),
-            force_field=observation.tactile_force_field.get(side),
-            force_field_img=observation.tactile_force_field_img.get(side),
-        )
-    objects: dict[str, ObjectFrame] = {}
-    for name, obj in observation.objects.items():
-        pose = np.asarray(obj.pose_xyzw, dtype=np.float32)
-        valid = bool(obj.valid and _pose_is_valid(pose))
-        authority = (
-            object_authorities.get(name) if object_authorities is not None else None
-        )
-        if (
-            not valid
-            and authority == "physx"
-            and pose_reader is not None
-            and object_prim_paths is not None
-        ):
-            prim_path = object_prim_paths.get(name)
-            if prim_path is not None:
-                pos, quat = pose_reader(prim_path)
-                pose = np.asarray([*pos, *quat], dtype=np.float32)
-                valid = _pose_is_valid(pose)
-        objects[name] = ObjectFrame(
-            pose_xyzw=pose,
-            T=(
-                np.asarray(render_poses[name], dtype=np.float64)
-                if render_poses is not None and name in render_poses
-                else None
-            ),
-            seq=observation.seq,
-            valid=valid,
-        )
-    return tactile, objects
+def _mat44_to_pose_wxyz(T: npt.NDArray[np.floating[Any]]) -> npt.NDArray[np.float32]:
+    m = np.asarray(T, dtype=np.float64)
+    trace = float(m[0, 0] + m[1, 1] + m[2, 2])
+    if trace > 0.0:
+        s = 2.0 * float(np.sqrt(trace + 1.0))
+        qw = 0.25 * s
+        qx = float(m[2, 1] - m[1, 2]) / s
+        qy = float(m[0, 2] - m[2, 0]) / s
+        qz = float(m[1, 0] - m[0, 1]) / s
+    elif m[0, 0] > m[1, 1] and m[0, 0] > m[2, 2]:
+        s = 2.0 * float(np.sqrt(1.0 + m[0, 0] - m[1, 1] - m[2, 2]))
+        qw = float(m[2, 1] - m[1, 2]) / s
+        qx = 0.25 * s
+        qy = float(m[0, 1] + m[1, 0]) / s
+        qz = float(m[0, 2] + m[2, 0]) / s
+    elif m[1, 1] > m[2, 2]:
+        s = 2.0 * float(np.sqrt(1.0 + m[1, 1] - m[0, 0] - m[2, 2]))
+        qw = float(m[0, 2] - m[2, 0]) / s
+        qx = float(m[0, 1] + m[1, 0]) / s
+        qy = 0.25 * s
+        qz = float(m[1, 2] + m[2, 1]) / s
+    else:
+        s = 2.0 * float(np.sqrt(1.0 + m[2, 2] - m[0, 0] - m[1, 1]))
+        qw = float(m[1, 0] - m[0, 1]) / s
+        qx = float(m[0, 2] + m[2, 0]) / s
+        qy = float(m[1, 2] + m[2, 1]) / s
+        qz = 0.25 * s
+    return np.array([m[0, 3], m[1, 3], m[2, 3], qw, qx, qy, qz], dtype=np.float32)
 
 
 def build_episode_meta(
@@ -409,25 +259,29 @@ def build_episode_meta(
     seed: int,
     episode_id: str,
 ) -> EpisodeMeta[EpisodeExtra]:
-    """Assemble HDF5 :class:`EpisodeMeta` after ``Env.reset()``."""
+    """Assemble HDF5 v2 :class:`EpisodeMeta` after ``Env.reset()``."""
+    from openvitac_tactile.contact_metrics import select_contact_index
+
     scene = env.scene
-    tactile_cfg = env.tactile_cfg
-    tactile_status: Literal["ok", "disabled", "failed"] = (
-        "ok" if tactile_cfg is not None else "disabled"
-    )
     tactile_pads: tuple[PadTactileMeta, ...] = ()
-    object_meta: tuple[ObjectMeta, ...] = ()
-    if tactile_cfg is not None:
-        episode_cfg = scene.tactile_episode_cfg or tactile_cfg
-        pad_surfaces = scene.tactile_pad_surfaces()
-        if not pad_surfaces:
-            raise RuntimeError("tactile bridge is unavailable after Scene.reset()")
-        tactile_pads, object_meta = tactile_meta(
-            episode_cfg,
-            pad_world_frames=scene.tactile_pad_world_frames(),
-            pad_surfaces=pad_surfaces,
-            depth_specs=scene.tactile_depth_specs,
-            camera_frames=scene.tactile_camera_frames(),
+    if env.tactile_cfg is not None:
+        episode_cfg = scene.tactile_episode_cfg or env.tactile_cfg
+        uipc_objects = [obj for obj in episode_cfg.objects if obj.authority == "uipc"]
+        contact_index = select_contact_index(
+            [(obj.name, obj.fixed, obj.contact_object) for obj in uipc_objects]
+        )
+        contact_object = (
+            uipc_objects[contact_index].name if contact_index is not None else None
+        )
+        tactile_pads = tuple(
+            PadTactileMeta(
+                side=pad.side,
+                width=pad.image_width,
+                height=pad.image_height,
+                image_streams=tuple(pad.render_kinds),
+                contact_object=contact_object,
+            )
+            for pad in episode_cfg.pads
         )
     joint_names = scene.arm.joint_names
     cameras = tuple(
@@ -436,18 +290,6 @@ def build_episode_meta(
             prim_path=camera.prim_path,
             width=camera.width,
             height=camera.height,
-            pos=camera.pos,
-            rot=camera.rot,
-            intrinsics=(
-                None
-                if camera.intrinsics is None
-                else PinholeIntrinsics(
-                    focal_length=camera.intrinsics.focal_length,
-                    focus_distance=camera.intrinsics.focus_distance,
-                    horizontal_aperture=camera.intrinsics.horizontal_aperture,
-                    clipping_range=camera.intrinsics.clipping_range,
-                )
-            ),
             mount=camera.mount,
         )
         for camera in task.cameras
@@ -466,9 +308,7 @@ def build_episode_meta(
             randomization=env.randomization_metadata,
         ),
         episode_id=episode_id,
-        tactile_status=tactile_status,
         tactile=tactile_pads,
-        objects=object_meta,
     )
 
 
@@ -476,34 +316,52 @@ def frame_from_observation(
     env: sim.Env,
     obs: sim.EnvObservation,
 ) -> Frame:
-    """Convert one :class:`EnvObservation` into an HDF5 :class:`Frame`."""
-    tactile_cfg = env.tactile_cfg
-    tactile_frames = None
-    object_frames = None
-    if tactile_cfg is not None:
+    """Convert one :class:`EnvObservation` into an HDF5 v2 :class:`Frame`."""
+    tactile_frames: dict[str, TactileFrame] | None = None
+    uipc_objects: dict[str, Any] = {}
+    if env.tactile_cfg is not None:
         if obs.tactile is None:
             raise RuntimeError("tactile observation is unavailable")
-        tactile_frames, object_frames = tactile_payload(
-            obs.tactile,
-            timestamp_us=obs.timestamp_us,
-            object_prim_paths={
-                obj.name: obj.prim_path for obj in tactile_cfg.objects
-            },
-            object_authorities={
-                obj.name: obj.authority for obj in tactile_cfg.objects
-            },
-            pose_reader=env.scene.object_pose,
-            camera_poses=obs.raw.tactile_cameras,
-            render_poses=obs.raw.tactile_objects,
-        )
+        uipc_objects = obs.tactile.objects
+        tactile_frames = {}
+        for side in obs.tactile.pads:
+            cam_T = obs.raw.tactile_cameras.get(side)
+            tactile_frames[side] = TactileFrame(
+                side=side,
+                rgb=obs.tactile.tactile_rgb.get(side),
+                marker_rgb=obs.tactile.tactile_marker_rgb.get(side),
+                depth=obs.tactile.tactile_depth.get(side),
+                gel_particle=obs.tactile.tactile_gel_particle.get(side),
+                force_field=obs.tactile.tactile_force_field.get(side),
+                force_field_img=obs.tactile.tactile_force_field_img.get(side),
+                pose=_mat44_to_pose_wxyz(cam_T) if cam_T is not None else None,
+            )
+
+    actors: dict[str, npt.NDArray[np.float32]] = {}
+    for actor in env.task.actors:
+        if not actor.dynamic:
+            continue
+        name = actor.prim_path.rsplit("/", 1)[-1]
+        uipc_obj = uipc_objects.get(name)
+        if uipc_obj is not None and uipc_obj.valid:
+            pose = np.asarray(uipc_obj.pose_xyzw, dtype=np.float32)
+            if pose.shape == (7,) and np.all(np.isfinite(pose)):
+                actors[name] = _pose_xyzw_to_wxyz(pose)
+                continue
+        pos, quat = env.scene.object_pose(actor.prim_path)
+        actors[name] = _pose_xyzw_to_wxyz(pos, quat)
+
     return Frame(
         images=dict(obs.images),
         joint_pos=obs.raw.joint_pos,
         joint_vel=obs.raw.joint_vel,
         action=obs.raw.action,
-        tactile=tactile_frames,
-        objects=object_frames,
+        state=obs.state,
+        ee_pose=_pose_xyzw_to_wxyz(obs.ee_pos, obs.ee_quat),
+        step=obs.physics_step,
         timestamp_us=obs.timestamp_us,
+        tactile=tactile_frames,
+        actors=actors or None,
     )
 
 
@@ -738,9 +596,7 @@ class EpisodeRunner:
             if action is None:
                 outcome: Outcome = "fail" if self._evaluate_success else "unknown"
                 if self._evaluate_success:
-                    logger.warning(
-                        "outcome=fail reason=per-step-success-never-true"
-                    )
+                    logger.warning("outcome=fail reason=per-step-success-never-true")
                 return outcome, steps_taken, recorded_frames, None
             step_result = env.step(action)
             steps_taken = step_result.step
@@ -769,9 +625,7 @@ class EpisodeRunner:
                 )
                 return "success", steps_taken, recorded_frames, None
             if step_result.truncated:
-                logger.warning(
-                    "policy hit step limit steps=%d", env.max_steps
-                )
+                logger.warning("policy hit step limit steps=%d", env.max_steps)
                 logger.warning("outcome=timeout reason=step-limit")
                 return "timeout", steps_taken, recorded_frames, None
 
@@ -789,7 +643,5 @@ def _episode_paths(
         episode_path = base_dir / "episode.h5"
         video_path = base_dir / "video.mp4" if render_videos else None
         return episode_path, video_path
-    video_path = (
-        run_dir / "videos" / f"seed_{seed:04d}.mp4" if render_videos else None
-    )
+    video_path = run_dir / "videos" / f"seed_{seed:04d}.mp4" if render_videos else None
     return None, video_path
