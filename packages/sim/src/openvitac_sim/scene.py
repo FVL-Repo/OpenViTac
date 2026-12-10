@@ -36,6 +36,7 @@ from openvitac_spec import (
     ActorPose,
     EmbodimentSpec,
     GripperCapability,
+    Joint,
     SceneSpec,
     SensorBinding,
     SettleProtocol,
@@ -140,6 +141,24 @@ def _require_supported_render_streams(spec: SceneSpec, tactile: TactileCfg) -> N
             "sensor kind; refusing to run with declared streams that cannot be "
             "recorded: " + ", ".join(unsupported)
         )
+
+
+def _is_uipc_joint(spec: SceneSpec, joint: Joint) -> bool:
+    """Whether a spec joint connects UIPC bodies and must be built by the worker."""
+    by_prim = {actor.prim_path: actor for actor in spec.actors}
+    for prim in (joint.parent, joint.child):
+        if prim is None:
+            continue
+        actor = by_prim.get(prim)
+        if actor is None:
+            continue
+        if (
+            actor.authority == "uipc"
+            or bool(actor.uipc_fixed_boxes)
+            or actor.uipc_fixed_mesh is not None
+        ):
+            return True
+    return False
 
 
 def _requires_pad_proxy_disabling(
@@ -754,6 +773,8 @@ class Scene:
                 if kinematic:
                     self._uipc_proxies[actor.prim_path.rsplit("/", 1)[-1]] = rigid
             for joint in spec.joints:
+                if _is_uipc_joint(spec, joint):
+                    continue
                 create_joint(joint)
             for cam_spec in spec.cameras:
                 cam_cfg = _camera_cfg(cam_spec, self._dt)

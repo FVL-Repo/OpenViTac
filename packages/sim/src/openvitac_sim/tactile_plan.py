@@ -10,8 +10,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from openvitac_spec import SceneSpec, SensorBinding
+from openvitac_spec import PrismaticJoint, RevoluteJoint, SceneSpec, SensorBinding
 from openvitac_tactile.config import (
+    JointCfg,
     ObjectCfg,
     PadCfg,
     PadFrameCfg,
@@ -86,6 +87,43 @@ def _pad(binding: SensorBinding) -> PadCfg:
     )
 
 
+def _joint_cfgs(
+    spec: SceneSpec, objects: tuple[ObjectCfg, ...]
+) -> tuple[JointCfg, ...]:
+    """Map spec joints between UIPC objects into worker joint configs."""
+    by_prim = {obj.prim_path: obj for obj in objects}
+    out: list[JointCfg] = []
+    for joint in spec.joints:
+        if joint.parent is None:
+            continue
+        parent = by_prim.get(joint.parent)
+        child = by_prim.get(joint.child)
+        if parent is None or child is None:
+            continue
+        if isinstance(joint, RevoluteJoint):
+            kind = "revolute"
+            axis = joint.axis
+            limits = joint.limits
+        elif isinstance(joint, PrismaticJoint):
+            kind = "prismatic"
+            axis = joint.axis
+            limits = joint.limits
+        else:
+            continue
+        out.append(
+            JointCfg(
+                name=joint.prim_path.rsplit("/", 1)[-1],
+                parent=parent.name,
+                child=child.name,
+                kind=kind,
+                pos=joint.pos,
+                axis=axis,
+                limits=limits,
+            )
+        )
+    return tuple(out)
+
+
 def tactile_plan_from_scene(
     spec: SceneSpec,
     *,
@@ -98,15 +136,16 @@ def tactile_plan_from_scene(
     the strictest binding protocol (max steps) so a mixed pair does not let one pad
     publish before it settles.
     """
+    objs = tuple(objects_from_actors(spec.actors) if objects is None else objects)
+    joints = _joint_cfgs(spec, objs)
     pads = tuple(_pad(binding) for binding in spec.sensors)
     settle = [binding.sensor.settle for binding in spec.sensors]
     max_steps = [p.max_steps for p in settle if p is not None]
     return TactileCfg(
         enabled=bool(pads),
         pads=pads,
-        objects=tuple(
-            objects_from_actors(spec.actors) if objects is None else objects
-        ),
+        objects=objs,
+        joints=joints,
         include_uipc_fingers=include_uipc_fingers,
         reset=ResetCfg(
             settle_max_steps=max(max_steps) if max_steps else 0,

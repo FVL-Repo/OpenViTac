@@ -24,6 +24,7 @@ from typing import Any, cast
 from . import protocol
 from .config import (
     DEFAULT_UIPC_WORKSPACE,
+    JointCfg,
     ObjectCfg,
     PadCfg,
     PadFrameCfg,
@@ -176,6 +177,26 @@ def _object_from_dict(raw: Mapping[str, Any]) -> ObjectCfg:
     )
 
 
+def _joint_from_dict(raw: Mapping[str, Any]) -> JointCfg:
+    limits_raw = raw.get("limits")
+    return JointCfg(
+        name=str(raw["name"]),
+        parent=str(raw["parent"]),
+        child=str(raw["child"]),
+        kind=raw.get("kind", "revolute"),
+        pos=(
+            float(raw["pos"][0]),
+            float(raw["pos"][1]),
+            float(raw["pos"][2]),
+        ),
+        axis=raw.get("axis", "Z"),
+        limits=(
+            None if limits_raw is None else (float(limits_raw[0]), float(limits_raw[1]))
+        ),
+        strength_ratio=float(raw.get("strength_ratio", 100.0)),
+    )
+
+
 def _cfg_from_request(request: Mapping[str, Any]) -> TactileCfg | None:
     raw = request.get("config")
     if raw is None:
@@ -188,12 +209,17 @@ def _cfg_from_request(request: Mapping[str, Any]) -> TactileCfg | None:
         _object_from_dict(_mapping(item, "config.objects[]"))
         for item in data.get("objects", ())
     )
+    joints = tuple(
+        _joint_from_dict(_mapping(item, "config.joints[]"))
+        for item in data.get("joints", ())
+    )
     reset_raw = _mapping(data.get("reset", {}), "config.reset")
     sync_raw = _mapping(data.get("sync", {}), "config.sync")
     return TactileCfg(
         enabled=bool(data.get("enabled", True)),
         pads=pads,
         objects=objects,
+        joints=joints,
         dt_s=float(data.get("dt_s", 1.0 / 120.0)),
         substeps=int(data.get("substeps", 1)),
         include_uipc_fingers=bool(data.get("include_uipc_fingers", False)),

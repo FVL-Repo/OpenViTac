@@ -25,7 +25,7 @@ from .assets import (
     load_tet_mesh,
     published_surface,
 )
-from .config import ObjectCfg, PadCfg, TactileCfg
+from .config import JointCfg, ObjectCfg, PadCfg, TactileCfg
 from .contact_metrics import pad_object_metrics, select_contact_index
 from .protocol import (
     FORCE_KIND_CONTACT_GRADIENT,
@@ -509,6 +509,83 @@ class UipcScene:
         self._objects.append(obj)
         self._object_by_handle[handle] = obj
         return handle
+
+    def register_joint(self, cfg: JointCfg) -> None:
+        """Create one UIPC joint between two already-registered affine bodies."""
+        if self._element is None or self._abd is None:
+            raise RuntimeError("UipcScene was not created by build_scene()")
+        parent = next(
+            (obj for obj in self._objects if obj.cfg.name == cfg.parent), None
+        )
+        child = next((obj for obj in self._objects if obj.cfg.name == cfg.child), None)
+        if parent is None or child is None:
+            raise ValueError(f"joint {cfg.name!r} references an unregistered object")
+        if not parent.cfg.fixed:
+            raise ValueError(
+                f"joint {cfg.name!r} parent {cfg.parent!r} must be a fixed UIPC body"
+            )
+        if child.cfg.fixed:
+            raise ValueError(
+                f"joint {cfg.name!r} child {cfg.child!r} must be a dynamic UIPC body"
+            )
+        joint_class = {
+            "revolute": "AffineBodyRevoluteJoint",
+            "prismatic": "AffineBodyPrismaticJoint",
+        }.get(cfg.kind)
+        if joint_class is None:
+            raise ValueError(f"joint {cfg.name!r} has unsupported kind {cfg.kind!r}")
+        # Resolved here, not at import: the unit suite stubs ``uipc.constitution``
+        # and only needs the scene's non-joint paths.
+        joint_type = getattr(_UIPC_CONSTITUTION, joint_class, None)
+        if joint_type is None:
+            raise RuntimeError(f"UIPC constitution lacks {joint_class}")
+        constitution = joint_type()
+
+        T_parent = np.asarray(parent.rest_T, dtype=np.float64)
+        T_child = np.asarray(child.rest_T, dtype=np.float64)
+        pos = np.asarray(cfg.pos, dtype=np.float64)
+        world_pos = T_parent[:3, :3] @ pos + T_parent[:3, 3]
+        axis_local = np.zeros(3, dtype=np.float64)
+        axis_local["XYZ".index(cfg.axis)] = 1.0
+        world_axis = T_parent[:3, :3] @ axis_local
+        parent_pos = pos
+        child_pos = T_child[:3, :3].T @ (world_pos - T_child[:3, 3])
+        child_axis = T_child[:3, :3].T @ world_axis
+        half = 0.01
+        lp0 = parent_pos - axis_local * half
+        lp1 = parent_pos + axis_local * half
+        rp0 = child_pos - child_axis * half
+        rp1 = child_pos + child_axis * half
+        slots_l = [parent.slot]
+        slots_r = [child.slot]
+        ids_l = np.array([0], dtype=np.int32)
+        ids_r = np.array([0], dtype=np.int32)
+        strength = np.array([float(cfg.strength_ratio)], dtype=np.float64)
+        geometry = constitution.create_geometry(
+            lp0[None, :],
+            lp1[None, :],
+            rp0[None, :],
+            rp1[None, :],
+            slots_l,
+            ids_l,
+            slots_r,
+            ids_r,
+            strength,
+        )
+        constitution.apply_to(geometry, slots_l, ids_l, slots_r, ids_r, strength)
+        if cfg.limits is not None:
+            lower, upper = cfg.limits
+            limit_class = (
+                "AffineBodyRevoluteJointLimit"
+                if cfg.kind == "revolute"
+                else "AffineBodyPrismaticJointLimit"
+            )
+            limit_type = getattr(_UIPC_CONSTITUTION, limit_class, None)
+            if limit_type is None:
+                raise RuntimeError(f"UIPC constitution lacks {limit_class}")
+            limit = limit_type()
+            limit.apply_to(geometry, float(lower), float(upper), 1.0)
+        self.scene.objects().create(cfg.name).geometries().create(geometry)
 
     def _add_floor(self) -> None:
         if self._element is None or self._abd is None:
@@ -1019,6 +1096,8 @@ def build_scene(
         if obj_cfg.authority != "uipc":
             continue
         manager.register_object(obj_cfg)
+    for joint_cfg in cfg.joints:
+        manager.register_joint(joint_cfg)
 
     # A fixed floor is the only static collision geometry in the minimal scene;
     # task-specific slots can be added by extending ObjectCfg later.

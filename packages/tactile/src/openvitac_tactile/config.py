@@ -120,6 +120,39 @@ class PadCfg:
             raise ValueError("PadCfg.image_height must be positive")
 
 
+type JointKind = Literal["revolute", "prismatic"]
+
+
+@dataclass(frozen=True)
+class JointCfg:
+    """One UIPC affine-body joint, expressed in object names and parent-local pose."""
+
+    name: str
+    parent: str
+    child: str
+    kind: JointKind
+    pos: tuple[float, float, float]
+    axis: Literal["X", "Y", "Z"] = "Z"
+    limits: tuple[float, float] | None = None
+    strength_ratio: float = 100.0
+
+    def __post_init__(self) -> None:
+        if not self.name or not self.parent or not self.child:
+            raise ValueError("JointCfg name/parent/child must not be empty")
+        if self.parent == self.child:
+            raise ValueError("JointCfg parent and child must differ")
+        if self.kind not in ("revolute", "prismatic"):
+            raise ValueError(f"unsupported JointCfg kind {self.kind!r}")
+        if self.axis not in ("X", "Y", "Z"):
+            raise ValueError(f"unsupported JointCfg axis {self.axis!r}")
+        if len(self.pos) != 3:
+            raise ValueError("JointCfg.pos must be a 3-vector")
+        if self.limits is not None and self.limits[0] > self.limits[1]:
+            raise ValueError("JointCfg.limits must be (min, max)")
+        if self.strength_ratio <= 0.0:
+            raise ValueError("JointCfg.strength_ratio must be positive")
+
+
 @dataclass(frozen=True)
 class ObjectCfg:
     name: str
@@ -271,6 +304,7 @@ class TactileCfg:
     enabled: bool = True
     pads: tuple[PadCfg, ...] = ()
     objects: tuple[ObjectCfg, ...] = ()
+    joints: tuple[JointCfg, ...] = ()
     dt_s: float = 1.0 / 120.0
     substeps: int = 1
     include_uipc_fingers: bool = False
@@ -310,3 +344,19 @@ class TactileCfg:
         sides = [p.side for p in self.pads]
         if len(sides) != len(set(sides)):
             raise ValueError("TactileCfg.pads sides must be unique")
+        object_names = {obj.name for obj in self.objects}
+        joint_names: set[str] = set()
+        for joint in self.joints:
+            if joint.name in joint_names:
+                raise ValueError("TactileCfg.joints names must be unique")
+            joint_names.add(joint.name)
+            if joint.parent not in object_names:
+                raise ValueError(
+                    f"joint {joint.name!r} parent {joint.parent!r} "
+                    "is not a configured object"
+                )
+            if joint.child not in object_names:
+                raise ValueError(
+                    f"joint {joint.name!r} child {joint.child!r} "
+                    "is not a configured object"
+                )

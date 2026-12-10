@@ -43,7 +43,10 @@ NOT_READY: dict[TaskName, str] = {
         "asset bbox 26 um vs the gate's 1 um; close is not width-derived "
         "(close_qpos=0) and the tactile crush check is pending"
     ),
-    "gear_assembly": "stub; Xense/Robotiq embodiment, no GsMini pads",
+    "gear_assembly": (
+        "UIPC gears use simplified gear_tet.npz mesh and Xense/Robotiq "
+        "embodiment rather than GsMini pads"
+    ),
 }
 
 INSERT_TARGETS = {

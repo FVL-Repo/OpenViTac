@@ -6,6 +6,7 @@ from typing import Any, cast
 
 from openvitac_tactile.config import (
     FallbackCfg,
+    JointCfg,
     ObjectCfg,
     PadCfg,
     PadFrameCfg,
@@ -210,6 +211,45 @@ class ConfigTests(unittest.TestCase):
             pads=(small,),
             sync=SyncCfg(max_pad_vertices=128),
         )
+
+    def test_joint_validation_and_worker_round_trip(self) -> None:
+        from openvitac_tactile.worker import _cfg_from_request
+
+        j = JointCfg(
+            name="blue_gear",
+            parent="base_static",
+            child="blue_gear",
+            kind="revolute",
+            pos=(0.037, 0.0, 0.008),
+            axis="Z",
+            limits=None,
+        )
+        cfg = TactileCfg(
+            pads=(pad("left"),),
+            objects=(
+                ObjectCfg("base_static", "/World/actors/base", fixed=True),
+                ObjectCfg("blue_gear", "/World/actors/blue_gear", mesh_path="g.npz"),
+            ),
+            joints=(j,),
+        )
+        cfg.validate()
+        parsed = _cfg_from_request({"config": asdict(cfg)})
+        assert parsed is not None
+        self.assertEqual(parsed.joints, (j,))
+        with self.assertRaises(ValueError):
+            TactileCfg(
+                pads=(pad("left"),),
+                objects=cfg.objects,
+                joints=(replace(j, parent="missing"),),
+            ).validate()
+        with self.assertRaises(ValueError):
+            TactileCfg(
+                pads=(pad("left"),),
+                objects=cfg.objects,
+                joints=(j, j),
+            ).validate()
+        with self.assertRaises(ValueError):
+            JointCfg("j", "a", "b", "revolute", (0.0, 0.0, 0.0), limits=(1.0, 0.0))
 
 
 if __name__ == "__main__":
