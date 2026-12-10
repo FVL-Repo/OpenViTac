@@ -363,7 +363,7 @@ class XenseSensorTests(unittest.TestCase):
         )
         obj_verts, obj_tris = _box(0.004, 0.0, 0.016)
         with mock.patch(
-            "openvitac_sim.sensor.xense.load_usd_surface",
+            "openvitac_sim.sensor.optical_pad.load_usd_surface",
             return_value=(obj_verts, obj_tris),
         ):
             bound = sensor.bind(world)

@@ -4,7 +4,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
-# TODO: remove after https://github.com/h5py/h5py/issues/1912 is resolved
+def vlen_dtype(dt: Any) -> np.dtype[Any]: ...
 
 class AttributeManager:
     def __getitem__(self, key: str) -> Any: ...
@@ -15,7 +15,7 @@ class Dataset:
     dtype: np.dtype[Any]
 
     def __getitem__(self, key: int | slice) -> npt.NDArray[Any]: ...
-    def __setitem__(self, key: int | slice, value: npt.NDArray[Any]) -> None: ...
+    def __setitem__(self, key: int | slice, value: Any) -> None: ...
     def resize(
         self, size: int | tuple[int | None, ...], axis: int | None = None
     ) -> None: ...
@@ -27,11 +27,14 @@ class Group:
         self,
         name: str,
         *,
-        data: npt.NDArray[Any],
-        maxshape: tuple[int | None, ...],
+        data: npt.NDArray[Any] | None = ...,
+        shape: tuple[int | None, ...] | None = ...,
+        maxshape: tuple[int | None, ...] | None = ...,
+        dtype: Any = ...,
         chunks: tuple[int, ...] | None = None,
     ) -> Dataset: ...
     def create_group(self, name: str) -> Group: ...
+    def get(self, key: str) -> Dataset | Group | None: ...
     def __getitem__(self, key: str) -> Dataset | Group: ...
 
 class File(Group):

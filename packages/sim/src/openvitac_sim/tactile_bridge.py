@@ -293,6 +293,11 @@ class TactileBridge:
         }
 
     @property
+    def cfg(self) -> TactileCfg:
+        """Configured tactile runtime parameters for this bridge."""
+        return self._cfg
+
+    @property
     def episode_cfg(self) -> TactileCfg:
         """The config this episode's reset used (``contact_object`` applied)."""
         return self._episode_cfg

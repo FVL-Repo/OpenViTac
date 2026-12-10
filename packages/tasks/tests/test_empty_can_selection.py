@@ -145,7 +145,9 @@ class EmptyCanSelectionTests(unittest.TestCase):
         wc._gripper._qpos = 0.02
         pc, _, _ = drive_policy(EmptyCanSelection, wc)
         self.assertIsInstance(next(iter(pc.steps)), OpenGripper)
-        self.assertEqual(wc.events[0], ("open", None))
+        self.assertEqual(
+            next(e for e in wc.events if e[0] != "move"), ("open", None)
+        )
         self.assertTrue(next(EmptyCanSelection.success(_ctx(wc))))
 
     def test_success_gate_checks_basket_containment_and_retract(self) -> None:
@@ -156,7 +158,7 @@ class EmptyCanSelectionTests(unittest.TestCase):
             (_BASKET.pos[0], _BASKET.pos[1], _BASKET.pos[2] + 0.012),
             (0, 0, 0, 1),
         )
-        w.ee = (
+        retract_pos = (
             _BASKET.pos[0],
             _BASKET.pos[1],
             _BASKET_CARRY_BOTTOM_Z
@@ -164,6 +166,8 @@ class EmptyCanSelectionTests(unittest.TestCase):
             + _TOOL.center_in_ee[2]
             + _RETRACT_ABOVE_BASKET,
         )
+        w.ee = retract_pos
+        w.arm.pos = retract_pos
         self.assertTrue(next(EmptyCanSelection.success(_ctx(w))))
         w.poses[empty_path] = (_WORK_POS_BY_BRAND["pepsi"], (0, 0, 0, 1))
         self.assertFalse(next(EmptyCanSelection.success(_ctx(w))))

@@ -178,13 +178,16 @@ def _create_stream(
     group: h5py.Group, name: str, data: npt.NDArray[Any], *, vlen_jpeg: bool = False
 ) -> h5py.Dataset:
     if vlen_jpeg:
-        return group.create_dataset(
+        ds = group.create_dataset(
             name,
-            data=data,
+            shape=(int(data.shape[0]),),
             maxshape=(None,),
             dtype=_VLEN_UINT8,
             chunks=(16,),
         )
+        for i in range(int(data.shape[0])):
+            ds[i] = data[i]
+        return ds
     chunk_t = 1 if data.ndim >= 3 else 256
     return group.create_dataset(
         name,
@@ -194,12 +197,18 @@ def _create_stream(
     )
 
 
-def _append_dataset(dataset: h5py.Dataset, rows: npt.NDArray[Any]) -> None:
+def _append_dataset(
+    dataset: h5py.Dataset, rows: npt.NDArray[Any], *, vlen_jpeg: bool = False
+) -> None:
     if rows.shape[0] == 0:
         return
     old = int(dataset.shape[0])
     dataset.resize(old + rows.shape[0], axis=0)
-    dataset[old:] = rows
+    if vlen_jpeg:
+        for i in range(int(rows.shape[0])):
+            dataset[old + i] = rows[i]
+    else:
+        dataset[old:] = rows
 
 
 class Hdf5EpisodeWriter(StreamWriter[Frame]):
@@ -420,8 +429,8 @@ class Hdf5EpisodeWriter(StreamWriter[Frame]):
                     f"frame streams {sorted(rows_map)} != "
                     f"initial streams {sorted(self._datasets)}"
                 )
-            for key, (data, _) in rows_map.items():
-                _append_dataset(self._datasets[key], data)
+            for key, (data, is_jpeg) in rows_map.items():
+                _append_dataset(self._datasets[key], data, vlen_jpeg=is_jpeg)
         self._count += count
 
     def close(self) -> None:

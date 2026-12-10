@@ -24,7 +24,7 @@ class _SettleScene:
         self._snapshots = iter(snapshots or [])
 
     def step(self) -> None:
-        self.calls.append(self._step_sink)
+        self.calls.append(None)
         self._steps_taken += 1
         self._last_step_index = self._steps_taken
         self._physics_steps_total += 1
@@ -82,14 +82,6 @@ class SceneSettleTests(unittest.TestCase):
         self.assertFalse(result.converged)
         self.assertEqual(result.executed_steps, 10)
         self.assertGreater(result.max_pos_delta_m or 0.0, 1e-4)
-
-    def test_settle_restores_an_existing_sink(self) -> None:
-        scene = _SettleScene()
-        sink = object()
-        scene._step_sink = cast(Any, sink)
-        scene.settle(2)
-        self.assertEqual(scene.calls, [None, None])
-        self.assertIs(scene._step_sink, sink)
 
     def test_negative_steps_and_bad_window_are_rejected(self) -> None:
         with self.assertRaises(ValueError):

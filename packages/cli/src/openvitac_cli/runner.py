@@ -7,7 +7,7 @@ import json
 import logging
 import time
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -318,7 +318,7 @@ def frame_from_observation(
 ) -> Frame:
     """Convert one :class:`EnvObservation` into an HDF5 v2 :class:`Frame`."""
     tactile_frames: dict[str, TactileFrame] | None = None
-    uipc_objects: dict[str, Any] = {}
+    uipc_objects: Mapping[str, Any] = {}
     if env.tactile_cfg is not None:
         if obs.tactile is None:
             raise RuntimeError("tactile observation is unavailable")

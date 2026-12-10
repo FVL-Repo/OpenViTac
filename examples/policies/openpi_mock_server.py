@@ -33,6 +33,8 @@ def handle_connection(
             raw = ws.recv()
         except ConnectionClosed:
             break
+        if isinstance(raw, str):
+            continue
         obs = msgpack_numpy.unpackb(raw)
         if not logged_schema and isinstance(obs, dict):
             summary = {
@@ -59,7 +61,9 @@ def main() -> None:
         handle_connection(ws, action_horizon=args.action_horizon, action_dim=8)
 
     print(f"Serving OpenPI mock policy on ws://{args.host}:{args.port}", flush=True)
-    with serve(_handler, args.host, args.port) as server:
+    with serve(
+        _handler, args.host, args.port, compression=None, max_size=None
+    ) as server:
         server.serve_forever()
 
 
