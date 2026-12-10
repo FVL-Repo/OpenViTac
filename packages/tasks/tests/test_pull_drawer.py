@@ -10,7 +10,6 @@ from typing import Any, cast
 import numpy as np
 from _tool import gsmini_tool
 
-from openvitac_spec import GripperCapability
 from openvitac_tasks import Action, context_for
 from openvitac_tasks.motion import pad_close_q, quat_conjugate, quat_rotate
 from openvitac_tasks.tasks import pull_drawer
@@ -114,10 +113,6 @@ class PullDrawerGeometryTests(unittest.TestCase):
 class _Gripper:
     open_qpos = 0.04
     close_qpos = pad_close_q(gsmini_tool(), 0.020, 0.0015)
-
-    @property
-    def capabilities(self) -> frozenset[GripperCapability]:
-        return frozenset({"binary_close"})
 
     def __init__(self) -> None:
         self.qpos = 0.02

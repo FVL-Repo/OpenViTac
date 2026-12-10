@@ -105,9 +105,6 @@ class SpecConstructionTests(unittest.TestCase):
             self.assertEqual(len(embodiment.gripper.contact_bodies), 2)
             self.assertTrue(embodiment.arm.arm_joints)
             self.assertEqual(embodiment.arm.ee_link, "panda_hand")
-            self.assertEqual(embodiment.gripper.capabilities, frozenset(
-                embodiment.gripper.capabilities
-            ))
 
     def test_arm_plus_tool_fails_loud_but_preserves_fields(self) -> None:
         ref = RobotAssetRef(

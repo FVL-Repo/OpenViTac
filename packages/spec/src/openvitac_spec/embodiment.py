@@ -15,9 +15,6 @@ from .types import IDENTITY_TRANSFORM, Transform
 
 type ArmKind = Literal["franka_panda"]
 type GripperKind = Literal["panda_parallel", "robotiq_85"]
-type GripperCapability = Literal[
-    "binary_close", "adaptive_close", "percent_open", "contact_stop"
-]
 
 
 @dataclass(frozen=True)
@@ -32,14 +29,13 @@ class ArmSpec:
 
 @dataclass(frozen=True)
 class GripperSpec:
-    """The gripper's commandable joints, finger bodies, and declared capabilities."""
+    """The gripper's commandable joints and finger bodies."""
 
     kind: GripperKind
     joints: tuple[str, ...]
     open_value: float
     close_value: float
     contact_bodies: tuple[str, ...]  # (left, right)
-    capabilities: frozenset[GripperCapability]
     tool_offset: Transform = IDENTITY_TRANSFORM
 
 
@@ -113,7 +109,6 @@ _PANDA_PARALLEL = GripperSpec(
     open_value=0.039,
     close_value=0.0,
     contact_bodies=("panda_leftfinger", "panda_rightfinger"),
-    capabilities=frozenset({"binary_close"}),
 )
 
 # 2F-85 finger_joint spans 0..47 deg: at 0 rad the pads are 87.2868 mm apart (open),
@@ -129,7 +124,6 @@ _ROBOTIQ_85 = GripperSpec(
     # reported on ``XenseWS_*``, not on the finger the sensor hangs from.
     # Ordered ``(left, right)`` in the unified ``+Y_hand / -Y_hand`` convention.
     contact_bodies=("XenseWS_right", "XenseWS_left"),
-    capabilities=frozenset({"binary_close", "adaptive_close", "percent_open"}),
 )
 
 FRANKA_PANDA_GSMINI = EmbodimentSpec(

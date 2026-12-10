@@ -10,19 +10,19 @@ from typing import Any, cast
 
 from _tool import gsmini_tool
 
-from openvitac_spec import GripperCapability
 from openvitac_tasks import Action, InsertUsb, context_for
-from openvitac_tasks.motion import tool_center
+from openvitac_tasks.motion import pad_close_q, tool_center
+from openvitac_tasks.steps import CloseTo, OpenGripper
 from openvitac_tasks.tasks.insert_USB import (
     _APPROACH_CLEARANCE,
     _EE_RETRACT_Z,
     _GRASP_HEIGHT,
+    _GRASP_OVERTRAVEL,
     _INSERT_Z,
     _LIFT_HEIGHT,
     _SLOT_HEIGHT,
+    _USB,
     _grasp_target,
-    _GripClose,
-    _GripOpen,
     _UsbPolicy,
 )
 
@@ -51,14 +51,14 @@ _PHASE_ORDER = (
 _PHASE_KINDS = (
     "_UsbMove",
     "_UsbMove",
-    "_GripClose",
+    "CloseTo",
     "_UsbMove",
     "_UsbMove",
     "_UsbMove",
     "_UsbMove",
     "_UsbMove",
     "_UsbMove",
-    "_GripOpen",
+    "OpenGripper",
     "_UsbMove",
 )
 
@@ -88,10 +88,6 @@ class InsertUsbGraspTargetTests(unittest.TestCase):
 class _FakeGripper:
     open_qpos = 0.039
     close_qpos = 0.0
-
-    @property
-    def capabilities(self) -> frozenset[GripperCapability]:
-        return frozenset[GripperCapability]({"binary_close"})
 
     def __init__(self, world: _FakeWorld) -> None:
         self._world = world
@@ -201,8 +197,8 @@ class InsertUsbPolicyTests(unittest.TestCase):
         steps = tuple(policy.steps)
         self.assertEqual(tuple(type(step).__name__ for step in steps), _PHASE_KINDS)
         # The two jaw waits are the only non-move phases.
-        self.assertIsInstance(steps[2], _GripClose)
-        self.assertIsInstance(steps[9], _GripOpen)
+        self.assertIsInstance(steps[2], CloseTo)
+        self.assertIsInstance(steps[9], OpenGripper)
 
         grasp_z = _USB_START[2] + _GRASP_HEIGHT
         # The machine keeps the hand pose it found at INIT; the fake arm starts
@@ -240,7 +236,11 @@ class InsertUsbPolicyTests(unittest.TestCase):
         descend_action = last["DESCEND"]
         self.assertAlmostEqual(pregrasp_action.ee_pos[2], hover[2], places=9)
         self.assertAlmostEqual(descend_action.ee_pos[2], descend[2], places=9)
-        self.assertAlmostEqual(last["CLOSE"].gripper_qpos, 0.0, places=12)
+        self.assertAlmostEqual(
+            last["CLOSE"].gripper_qpos,
+            pad_close_q(_TOOL, cast(float, _USB.span_m), _GRASP_OVERTRAVEL),
+            places=12,
+        )
         self.assertAlmostEqual(last["LIFT"].ee_pos[2], lift[2], places=9)
         self.assertAlmostEqual(last["CARRY"].ee_pos[0], carry[0], places=9)
         self.assertAlmostEqual(last["ALIGN"].ee_pos[2], align[2], places=9)

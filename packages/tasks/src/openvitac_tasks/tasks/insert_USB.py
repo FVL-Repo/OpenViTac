@@ -80,16 +80,13 @@ _START_SUPPORT_BOXES = (
     ),
 )
 
+_GRASP_OVERTRAVEL = 0.001
+
 _MOVE_TOLERANCE_M = 1e-3
 # After the interpolated segment, hold the exact goal until it has been within
 # tolerance for five ticks (or a hard 60-tick cap, never raising).
 _MOVE_SETTLE_TICKS = 5
 _MOVE_SETTLE_MAX_TICKS = 60
-_GRIP_TOLERANCE = 2e-3
-# A jaw blocked by a grasped object stops short of its target; a short
-# stationary window means the squeeze is complete.
-_GRIP_STALL_EPS = 5e-5
-_GRIP_STALL_TICKS = 8
 
 # Cartesian speed per tick.  Free-space transport stays fast; the final
 # align/null/insert sequence keeps the old slow contact approach.
@@ -142,6 +139,7 @@ _USB = Actor(
     tactile_mesh="insert_USB/usb_tet.npz",
     contact_object=True,
     name="usb",
+    span_m=0.00775,
 )
 
 
@@ -292,56 +290,6 @@ class _UsbMove:
         return Action(goal, cmd.ee_quat, cmd.gripper_qpos)
 
 
-class _UsbGrip:
-    """Hold the command until the jaw reaches its target or stops moving."""
-
-    def __init__(self) -> None:
-        self.finished = False
-        self._qpos: float | None = None
-        self._prev = 0.0
-        self._stall = 0
-
-    def qpos(self, ctx: TaskContext) -> float:
-        """The gripper target this phase commands; read once, on its first tick."""
-        raise NotImplementedError
-
-    def step(self, ctx: TaskContext, cmd: Command) -> Action | None:
-        if self.finished:
-            raise RuntimeError("usb grip already finished")
-        target = self._qpos
-        if target is None:
-            target = self.qpos(ctx)
-            self._qpos = target
-            self._prev = ctx.arm.gripper.joint_pos()
-            return Action(cmd.ee_pos, cmd.ee_quat, target)
-        qpos = ctx.arm.gripper.joint_pos()
-        if abs(qpos - target) <= _GRIP_TOLERANCE:
-            self.finished = True
-            return None
-        self._stall = (
-            self._stall + 1 if abs(qpos - self._prev) <= _GRIP_STALL_EPS else 0
-        )
-        self._prev = qpos
-        if self._stall >= _GRIP_STALL_TICKS:
-            self.finished = True
-            return None
-        return Action(cmd.ee_pos, cmd.ee_quat, target)
-
-
-class _GripClose(_UsbGrip):
-    """Command the finger command at which the pads are closed."""
-
-    def qpos(self, ctx: TaskContext) -> float:
-        return ctx.tool.q_closed
-
-
-class _GripOpen(_UsbGrip):
-    """Command the embodiment's fully open gripper target."""
-
-    def qpos(self, ctx: TaskContext) -> float:
-        return ctx.arm.gripper.open_qpos
-
-
 class _UsbPolicy(Policy):
     """Insert the USB: grasp, lift, align over the slot, insert, release.
 
@@ -355,14 +303,14 @@ class _UsbPolicy(Policy):
         return Sequence(
             _UsbMove(points.pregrasp, max_step=_PHASE_MAX_STEP_M["PREGRASP"]),
             _UsbMove(points.descend, max_step=_PHASE_MAX_STEP_M["DESCEND"]),
-            _GripClose(),
+            ctx.close_onto(_USB, overtravel=_GRASP_OVERTRAVEL, hold_ticks=80),
             _UsbMove(points.lift, max_step=_PHASE_MAX_STEP_M["LIFT"]),
             _UsbMove(points.carry, max_step=_PHASE_MAX_STEP_M["CARRY"]),
             _UsbMove(points.align, max_step=_PHASE_MAX_STEP_M["ALIGN"]),
             _UsbMove(points.correct, max_step=_PHASE_MAX_STEP_M["CORRECT_1"]),
             _UsbMove(points.correct, max_step=_PHASE_MAX_STEP_M["CORRECT_2"]),
             _UsbMove(points.insert, max_step=_PHASE_MAX_STEP_M["INSERT"]),
-            _GripOpen(),
+            ctx.open_gripper(hold_ticks=60, ramp_ticks=30),
             _UsbMove(points.retract, max_step=_PHASE_MAX_STEP_M["RETRACT"]),
         )
 

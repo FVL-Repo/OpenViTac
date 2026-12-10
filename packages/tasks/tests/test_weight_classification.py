@@ -8,7 +8,6 @@ from typing import Any, cast
 
 from _tool import gsmini_tool
 
-from openvitac_spec import GripperCapability
 from openvitac_tasks import Action, TaskContext, context_for
 from openvitac_tasks.motion import pad_close_q, tool_center
 from openvitac_tasks.steps import MoveToolTo
@@ -38,10 +37,6 @@ _TARGETS = {"light": "blue_plate", "heavy": "yellow_plate"}
 class _Gripper:
     open_qpos = 0.04
     close_qpos = 0.0
-
-    @property
-    def capabilities(self) -> frozenset[GripperCapability]:
-        return frozenset({"binary_close"})
 
     def __init__(self, world: _World) -> None:
         self._world = world

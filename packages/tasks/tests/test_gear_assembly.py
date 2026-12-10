@@ -10,7 +10,6 @@ from typing import Any, cast
 
 from openvitac_spec import (
     FRANKA_ROBOTIQ_XENSE,
-    GripperCapability,
     ToolGeometry,
     read_tool_geometry,
 )
@@ -47,10 +46,6 @@ _CLOSE_Q = pad_close_q(
 class _Gripper:
     open_qpos = FRANKA_ROBOTIQ_XENSE.gripper.open_value
     close_qpos = FRANKA_ROBOTIQ_XENSE.gripper.close_value
-
-    @property
-    def capabilities(self) -> frozenset[GripperCapability]:
-        return FRANKA_ROBOTIQ_XENSE.gripper.capabilities
 
     def __init__(self, world: _World) -> None:
         self._world = world

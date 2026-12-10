@@ -21,7 +21,6 @@ from openvitac_spec import (
     ActorPose,
     CameraSpec,
     EmbodimentSpec,
-    GripperCapability,
     SceneSpec,
 )
 from openvitac_tactile.config import TactileCfg
@@ -91,9 +90,6 @@ class EnvTask(Protocol):
 
     @property
     def embodiment(self) -> EmbodimentSpec: ...
-
-    @property
-    def required_capabilities(self) -> frozenset[GripperCapability]: ...
 
     @property
     def settle_steps(self) -> int: ...
@@ -327,15 +323,6 @@ class Env:
         try:
             if active_logger is not None:
                 scene.set_logger(active_logger)
-            missing = (
-                self._task.required_capabilities - scene.arm.gripper.capabilities
-            )
-            if missing:
-                raise RuntimeError(
-                    f"task {self._task.name!r} requires gripper capabilities "
-                    f"{sorted(missing)} not provided by "
-                    f"{self._task.embodiment.name!r}"
-                )
             metadata = prepare_episode_scene(
                 scene,
                 randomization,

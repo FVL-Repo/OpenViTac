@@ -31,8 +31,6 @@ from openvitac_tasks import (
 )
 
 if TYPE_CHECKING:
-    from isaaclab.sim import SimulationCfg
-
     from openvitac_tasks import (
         Action,
         SuccessFn,
@@ -43,7 +41,7 @@ if TYPE_CHECKING:
 def _scene_implements_expert_world(scene: sim.Scene) -> ExpertWorld:
     """Static conformance assertion: ``sim.Scene`` structurally satisfies the
     tasks-side ``ExpertWorld`` protocol, and ``scene.arm`` satisfies ``ArmHandle``
-    (arm motion/sensing plus the capability-gated gripper handle). sim must not
+    (arm motion/sensing plus the uniform gripper handle). sim must not
     import tasks, so the check lives here; it is never called at runtime."""
     world: ExpertWorld = scene
     arm: ArmHandle = world.arm
@@ -245,60 +243,6 @@ def _validate_run_parameters(
                 "increase --steps (or use --record-every 1) or pass --no-video"
             )
     return limit
-
-
-def _seed_run(seed: int) -> int:
-    """Seed every RNG the rollout touches once the sim app is up.
-
-    ``isaaclab`` (including ``isaaclab.utils.seed``) must not be imported
-    before ``sim.launch``: importing its modules/configs early poisons the Kit
-    launch.  The app is already running here, and this still precedes task
-    setup and any rollout sampling.
-    """
-    from isaaclab.utils.seed import configure_seed
-
-    return configure_seed(seed, torch_deterministic=True)
-
-
-def _open_scene(
-    task: TaskName,
-    sim_cfg: SimulationCfg,
-    *,
-    tactile: bool,
-    optical_backend: Literal["taxim", "procedural"],
-    taxim_device: str,
-    seed: int = 0,
-    logger: _TaskLogger | None = None,
-) -> tuple[sim.Scene, TactileCfg | None]:
-    """Build the scene and its cli-side tactile plan copy.
-
-    If post-construction capability validation fails, close the scene before
-    re-raising so its tactile worker (spawned in ``Scene.__init__``) cannot
-    outlive the failed run.
-    """
-    spec = TASKS[task]
-    tactile_cfg = _tactile_config(spec) if tactile else None
-    scene = sim.Scene(
-        spec.scene_spec(),
-        sim_cfg,
-        tactile_enabled=tactile,
-        optical_backend=optical_backend,
-        taxim_device=taxim_device,
-        seed=seed,
-    )
-    try:
-        if logger is not None:
-            scene.set_logger(logger)
-        missing = spec.required_capabilities - scene.arm.gripper.capabilities
-        if missing:
-            raise RuntimeError(
-                f"task {task!r} requires gripper capabilities {sorted(missing)} "
-                f"not provided by {spec.embodiment.name!r}"
-            )
-    except BaseException:
-        scene.close()
-        raise
-    return scene, tactile_cfg
 
 
 def collect(

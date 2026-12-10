@@ -6,36 +6,15 @@ import contextlib
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from unittest import mock
 
 from openvitac_cli.commands import collect as collect_module
 from openvitac_cli.commands.collect import (
     _DEFAULT_STEPS,
-    _open_scene,
     _validate_run_parameters,
     collect,
 )
-
-
-class _FakeScene:
-    def __init__(self, events: list[str] | None = None) -> None:
-        self.events = events if events is not None else []
-
-    def close(self) -> None:
-        self.events.append("close")
-
-
-class _FakeGripper:
-    capabilities: frozenset[str] = frozenset()
-
-
-class _FakeArm:
-    gripper = _FakeGripper()
-
-
-class _FakeUnsupportedScene(_FakeScene):
-    arm = _FakeArm()
 
 
 @contextlib.contextmanager
@@ -139,23 +118,6 @@ class ValidateRunParametersTests(unittest.TestCase):
                 collect("insert_USB", steps=0, no_video=True)
             with self.assertRaisesRegex(ValueError, "video needs"):
                 collect("insert_USB", steps=1)
-
-
-class OpenSceneTests(unittest.TestCase):
-    def test_capability_failure_closes_the_scene(self) -> None:
-        scene = _FakeUnsupportedScene()
-        with (
-            mock.patch.object(collect_module.sim, "Scene", return_value=scene),
-            self.assertRaisesRegex(RuntimeError, "requires gripper"),
-        ):
-            _open_scene(
-                "insert_USB",
-                cast(Any, object()),
-                tactile=False,
-                optical_backend="taxim",
-                taxim_device="cuda:0",
-            )
-        self.assertEqual(scene.events, ["close"])
 
 
 class CollectRunnerLifecycleTests(unittest.TestCase):

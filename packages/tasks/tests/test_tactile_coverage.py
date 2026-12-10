@@ -41,10 +41,7 @@ NOT_READY: dict[TaskName, str] = {
         "tet bbox tolerance: half_cylinder 9.31 um, hexagon 9.25 um vs the "
         "gate's 1 um"
     ),
-    "insert_USB": (
-        "asset bbox 26 um vs the gate's 1 um; close is not width-derived "
-        "(close_qpos=0) and the tactile crush check is pending"
-    ),
+    "insert_USB": "asset bbox 26 um vs the gate's 1 um",
     "gear_assembly": (
         "UIPC gears use simplified gear_tet.npz mesh and Xense/Robotiq "
         "embodiment rather than GsMini pads"

@@ -4,10 +4,9 @@ This module is import-safe without isaaclab: numpy appears only under
 ``TYPE_CHECKING``.  The sim ``Scene`` implements :class:`ExpertWorld` structurally;
 the cli holds the conformance assertion, so sim never imports tasks.
 
-Gripper actions are capability-gated rather than sensor-variant-typed: a task
-declares ``required_capabilities`` and the world exposes a :class:`GripperHandle`
-whose methods set the common binary target.  Xense-specific adaptive methods
-remain a later runtime concern; declaring the capability does not fabricate them.
+Gripper actions use a uniform :class:`GripperHandle` across embodiments whose
+methods set the common position target, paired with :attr:`ArmHandle.tool` for
+width-derived grasps.
 
 Arm motion/state lives on an explicit :class:`ArmHandle` reached through
 ``ExpertWorld.arm``; the current worlds are single-arm, so that default arm is
@@ -24,7 +23,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
-from openvitac_spec import GripperCapability, ToolGeometry
+from openvitac_spec import ToolGeometry
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -38,10 +37,7 @@ type TaskLogger = logging.LoggerAdapter[logging.Logger]
 
 
 class GripperHandle(Protocol):
-    """Capability-annotated gripper handle shared by all current variants."""
-
-    @property
-    def capabilities(self) -> frozenset[GripperCapability]: ...
+    """Position-controlled gripper handle shared by all embodiments."""
 
     @property
     def open_qpos(self) -> float:

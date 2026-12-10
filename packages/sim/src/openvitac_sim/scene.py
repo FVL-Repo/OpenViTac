@@ -35,7 +35,6 @@ from pxr import Gf, Usd, UsdGeom
 from openvitac_spec import (
     ActorPose,
     EmbodimentSpec,
-    GripperCapability,
     Joint,
     SceneSpec,
     SensorBinding,
@@ -1772,16 +1771,9 @@ class SceneArm:
         self._scene = scene
 
     @property
-    def gripper(self) -> _GsMiniGripper | _XenseWSGripper:
-        """The capability-annotated gripper handle for this embodiment.
-
-        A Robotiq handle exists because the preset declares adaptive/percent
-        capabilities, but its binary/adaptive methods still fail loud until the
-        tactile grasp stack lands.
-        """
-        if self._scene._spec.embodiment.gripper.kind == "robotiq_85":
-            return _XenseWSGripper(self._scene)
-        return _GsMiniGripper(self._scene)
+    def gripper(self) -> _Gripper:
+        """The uniform position-controlled gripper handle for this embodiment."""
+        return _Gripper(self._scene)
 
     @property
     def joint_names(self) -> tuple[str, ...]:
@@ -1902,48 +1894,11 @@ class SceneArm:
         return (pads[0], pads[1])
 
 
-class _GsMiniGripper:
-    """Binary position-controlled open/close for the Panda parallel gripper."""
+class _Gripper:
+    """Position-controlled gripper handle shared across embodiments."""
 
     def __init__(self, scene: Scene) -> None:
         self._scene = scene
-
-    @property
-    def capabilities(self) -> frozenset[GripperCapability]:
-        return self._scene.embodiment.gripper.capabilities
-
-    @property
-    def open_qpos(self) -> float:
-        return self._scene.embodiment.gripper.open_value
-
-    @property
-    def close_qpos(self) -> float:
-        return self._scene.embodiment.gripper.close_value
-
-    def set_target(self, qpos: float) -> None:
-        """Stage the finger target for the next control tick (no step)."""
-        self._scene._arm.set_gripper_target(qpos)
-
-    def joint_pos(self) -> float:
-        return self._scene._arm.gripper_joint_pos()
-
-
-class _XenseWSGripper:
-    """Robotiq 2F-85 handle: binary position target; adaptive surface pending.
-
-    The mechanism is one driven ``finger_joint`` with a PhysX mimic on the outer
-    knuckles, so a binary target is exactly what the articulation supports. The
-    adaptive surface (``close_percent`` / ``depth_threshold`` /
-    ``require_both_contacts``) needs pad-contact reasoning that only the Xense
-    tactile stack can supply, so it stays fail-loud.
-    """
-
-    def __init__(self, scene: Scene) -> None:
-        self._scene = scene
-
-    @property
-    def capabilities(self) -> frozenset[GripperCapability]:
-        return self._scene.embodiment.gripper.capabilities
 
     @property
     def open_qpos(self) -> float:

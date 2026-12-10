@@ -28,7 +28,6 @@ class _CartesianAction:
 class _FakeGripper:
     open_qpos = 0.039
     close_qpos = 0.0
-    capabilities = frozenset({"binary_close"})
 
     def __init__(self) -> None:
         self.targets: list[float] = []

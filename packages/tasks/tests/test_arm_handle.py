@@ -8,15 +8,10 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
-from openvitac_spec import GripperCapability
 from openvitac_tasks.expert import ArmHandle, ExpertWorld, Quat, Vec3
 
 
 class _Gripper:
-    @property
-    def capabilities(self) -> frozenset[GripperCapability]:
-        return frozenset[GripperCapability]()
-
     @property
     def open_qpos(self) -> float:
         return 0.04

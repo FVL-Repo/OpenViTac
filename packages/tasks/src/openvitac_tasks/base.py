@@ -11,8 +11,8 @@ task and returning one per-episode :class:`ExpertPolicy`, and ``success`` is a
 per-tick verdict generator, both written against
 :class:`openvitac_tasks.context.TaskContext`; the collector builds that context
 and applies each Action, steps physics once, and advances the success iterator.
-The first True ends the episode.  The capability-gated gripper handle does not
-mention a sensor variant.
+The first True ends the episode.  The gripper handle is uniform across embodiments
+and does not mention a sensor variant.
 """
 
 from __future__ import annotations
@@ -27,7 +27,6 @@ from openvitac_spec import (
     ActorPose,
     CameraSpec,
     EmbodimentSpec,
-    GripperCapability,
     Joint,
     LightSpec,
     SceneSpec,
@@ -115,7 +114,6 @@ class Task:
     wrist_camera: bool = True
     light: LightSpec = field(default_factory=LightSpec)
     joints: tuple[Joint, ...] = ()  # mechanism links between actors
-    required_capabilities: frozenset[GripperCapability] = frozenset({"binary_close"})
     joint_pos: dict[str, float] | None = None  # None = embodiment default
     settle_steps: int = 20  # pre-rollout physics steps; 0 = legacy no-settle
     timeout_s: float = 20.0  # simulated-second cap; sim converts from dt
