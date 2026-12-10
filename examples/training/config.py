@@ -10,28 +10,32 @@ WEIGHTS = ROOT / "weights"
 OUTPUTS = ROOT / "outputs" / "training"
 
 TASKS = {
-    "empty_can_selection": "Empty-Can Selection",
-    "gear_assembly": "Gear Assembly",
-    "hardness_classification": "Hardness Classification",
-    "insert_block": "Insert Block",
-    "insert_USB": "Insert USB",
-    "pull_drawer": "Pull Drawer",
-    "roughness_classification": "Roughness Classification",
-    "roughness_guided_regrasp": "Roughness-Guided Regrasp",
-    "weight_classification": "Weight Classification",
+    "wc": "Weight Classification",
+    "hc": "Hardness Classification",
+    "rc": "Roughness Classification",
+    "rr": "Roughness-Guided Regrasp",
+    "ecs": "Empty-Can Selection",
+    "gc": "Grasp Chip",
+    "ga": "Gear Assembly",
+    "pd": "Pull Drawer",
+    "in_usb": "Insert USB",
+    "in_b_v1": "Insert Block v1",
+    "in_b_v2": "Insert Block v2",
 }
 
 TASK_ALIASES = {
-    "ecs": "empty_can_selection",
-    "ga": "gear_assembly",
-    "hc": "hardness_classification",
-    "in_b_v1": "insert_block",
-    "in_b_v2": "insert_block",
-    "in_usb": "insert_USB",
-    "pd": "pull_drawer",
-    "rc": "roughness_classification",
-    "rr": "roughness_guided_regrasp",
-    "wc": "weight_classification",
+    "weight_classification": "wc",
+    "hardness_classification": "hc",
+    "roughness_classification": "rc",
+    "roughness_guided_regrasp": "rr",
+    "empty_can_selection": "ecs",
+    "grasp_chip": "gc",
+    "gear_assembly": "ga",
+    "pull_drawer": "pd",
+    "insert_USB": "in_usb",
+    "insert_block": "in_b_v1",
+    "insert_block_v1": "in_b_v1",
+    "insert_block_v2": "in_b_v2",
 }
 
 MODELS = ("pi05", "openvtla")
@@ -49,7 +53,4 @@ def normalize_task(task: str) -> str:
 
 
 def steps_for(task: str) -> int:
-    canonical = normalize_task(task)
-    if task == "in_b_v2" or canonical == "insert_block":
-        return 20_000 if task == "in_b_v2" else 10_000
-    return 10_000
+    return 20_000 if normalize_task(task) == "in_b_v2" else 10_000

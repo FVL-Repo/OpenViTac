@@ -8,7 +8,7 @@ not required.
 On Linux x86-64 with NVIDIA GPUs and CUDA 12.8, install from this directory:
 
 ```bash
-cd training/openpi_runtime
+cd examples/training/openpi_runtime
 GIT_LFS_SKIP_SMUDGE=1 uv sync --frozen
 cp -r src/openpi/models_pytorch/transformers_replace/* \
   .venv/lib/python3.11/site-packages/transformers/

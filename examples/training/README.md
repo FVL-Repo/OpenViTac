@@ -29,9 +29,9 @@ weights/anytouch2/checkpoint-4frames.pth     # required for OpenVTLA
 outputs/training/<model>/<task>/<run>/       # model and optimizer checkpoints
 ```
 
-Supported task IDs (plus legacy aliases `wc`, `hc`, `rc`, `rr`, `ecs`, `ga`, `pd`, `in_usb`, `in_b_v1`, `in_b_v2`):
+Task IDs: `wc`, `hc`, `rc`, `rr`, `ecs`, `gc`, `ga`, `pd`, `in_usb`, `in_b_v1`, `in_b_v2`. The following full names are also accepted:
 
-`empty_can_selection`, `gear_assembly`, `hardness_classification`, `insert_block`, `insert_USB`, `pull_drawer`, `roughness_classification`, `roughness_guided_regrasp`, `weight_classification`.
+`empty_can_selection`, `gear_assembly`, `grasp_chip`, `hardness_classification`, `insert_block_v1`, `insert_block_v2`, `insert_USB`, `pull_drawer`, `roughness_classification`, `roughness_guided_regrasp`, `weight_classification`. The `insert_block` alias selects v1. The two block variants have separate dataset, statistics, and checkpoint paths. All tasks use 10,000 steps except `in_b_v2`, which uses 20,000; global batch size is 64. Dataset and checkpoint paths use the short IDs shown above.
 
 Inspect defaults without installing the runtime:
 
@@ -66,7 +66,7 @@ CUDA_VISIBLE_DEVICES=0,1,2,3 uv run --project examples/training/openpi_runtime t
 
 ```bash
 uv run --project examples/training/openpi_runtime python examples/training/run.py serve \
-  --task insert_USB --model openvtla --checkpoint outputs/training/openvtla/insert_USB/run1/10000 \
+  --task insert_USB --model openvtla --checkpoint outputs/training/openvtla/in_usb/run1/10000 \
   --host 0.0.0.0 --port 8000
 ```
 

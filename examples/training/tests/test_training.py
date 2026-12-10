@@ -145,7 +145,7 @@ class TrainingPipelineTests(unittest.TestCase):
             )
 
     def test_tasks_and_show_cli(self) -> None:
-        self.assertEqual(len(config.TASKS), 9)
+        self.assertEqual(len(config.TASKS), 11)
         for task in (*config.TASKS, "ga", "in_b_v2"):
             output = subprocess.run(
                 [sys.executable, str(TRAINING / "run.py"), "show", "--task", task],
@@ -157,6 +157,13 @@ class TrainingPipelineTests(unittest.TestCase):
             self.assertEqual(parsed["batch_size"], 64)
             self.assertEqual(parsed["action_horizon"], 50)
             self.assertEqual(parsed["task"], config.normalize_task(task))
+        self.assertEqual(config.normalize_task("insert_block_v1"), "in_b_v1")
+        self.assertEqual(config.normalize_task("insert_block_v2"), "in_b_v2")
+        self.assertEqual(config.normalize_task("grasp_chip"), "gc")
+        self.assertEqual(config.steps_for("in_b_v1"), 10_000)
+        self.assertEqual(config.steps_for("in_b_v2"), 20_000)
+        self.assertEqual(config.steps_for("insert_block_v2"), 20_000)
+        self.assertNotEqual(config.normalize_task("in_b_v1"), config.normalize_task("in_b_v2"))
         with self.assertRaises(ValueError):
             config.steps_for("unknown")
 
@@ -170,10 +177,10 @@ class TrainingPipelineTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(FileNotFoundError, "Dataset not found"):
                     run.main()
-                (root / "data/lerobot/gear_assembly").mkdir(parents=True)
+                (root / "data/lerobot/ga").mkdir(parents=True)
                 with self.assertRaisesRegex(FileNotFoundError, "norm_stats.json"):
                     run.main()
-                stats = root / "data/stats/openvtla/gear_assembly/norm_stats.json"
+                stats = root / "data/stats/openvtla/ga/norm_stats.json"
                 stats.parent.mkdir(parents=True)
                 stats.touch()
                 with self.assertRaisesRegex(
