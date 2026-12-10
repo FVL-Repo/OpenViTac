@@ -18,3 +18,7 @@ dist/
 
 # Runtime outputs
 /output/
+/eval_output/
+/data/training/
+/outputs/
+/weights/
