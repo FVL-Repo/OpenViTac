@@ -45,6 +45,9 @@ def eval_cmd(
     control_mode: ControlMode = "abs_joint",
     image_size: int = 224,
     send_tactile: bool = True,
+    tactile_history_frames: int = 1,
+    tactile_history_stride: int = 2,
+    action_repeat: int = 1,
 ) -> None:
     """Evaluate a policy across one or more seeds in a single simulation launch.
 
@@ -74,6 +77,10 @@ def eval_cmd(
         control_mode=control_mode,
         image_size=image_size,
         send_tactile=send_tactile,
+        tactile_history_frames=tactile_history_frames,
+        tactile_history_stride=tactile_history_stride,
+        record_every=record_every,
+        action_repeat=action_repeat,
     )
 
     run_dir = run_directory(out, f"{resolved_task.name}_eval")

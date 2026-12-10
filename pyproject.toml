@@ -41,8 +41,11 @@ members = [
 ]
 
 [tool.ruff]
-# Vendored Taxim torch backend; keep upstream formatting and license text.
-exclude = ["packages/sim/src/openvitac_sim/taxim_core"]
+# Vendored runtimes: keep upstream formatting and license text.
+exclude = [
+    "packages/sim/src/openvitac_sim/taxim_core",
+    "examples/training/openpi_runtime",
+]
 
 [tool.ruff.lint]
 extend-select = ["PYI"]
@@ -60,7 +63,10 @@ known-first-party = [
 ]
 
 [tool.ty.src]
-exclude = ["packages/sim/src/openvitac_sim/taxim_core"]
+exclude = [
+    "packages/sim/src/openvitac_sim/taxim_core",
+    "examples/training/openpi_runtime",
+]
 
 [tool.ty.environment]
 python-version = "3.12"

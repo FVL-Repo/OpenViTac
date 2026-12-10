@@ -27,14 +27,14 @@
 </p>
 
 <p align="center">
-  <a href="docs/media/teaser.png"><img src="docs/media/teaser.png" width="100%" alt="OpenViTac overview: paired simulation and real-world tasks, four tactile capabilities, three sensor types, and comparative policy evaluation."></a>
+  <a href="docs/media/teaser.png"><img src="docs/media/teaser.png" width="100%" alt="OpenViTac overview: paired simulation and real-world tasks, three sensor types, and comparative policy evaluation."></a>
   <br>
-  <sub>One benchmark. Paired simulation and reality. Four dimensions of touch.</sub>
+  <sub>One benchmark. Paired simulation and reality. Tactile-rich manipulation.</sub>
 </p>
 
-**OpenViTac** is a visuo-tactile manipulation benchmark for evaluating robot policies across simulation and the real world. It brings physical properties, fragile objects, sustained contact, and precise insertion into a shared evaluation framework for **VLA**, **WAM**, and **VTLA** policies.
+**OpenViTac** is a visuo-tactile manipulation benchmark for evaluating robot policies across UIPC-backed soft-body simulation and the real world. It brings physical-property perception, sustained contact, and precision insertion into a shared evaluation framework for **VLA**, **WAM**, and **VTLA** policies.
 
-Building on the benchmark, **OpenVTLA** adapts a pretrained vision-language-action model to touch through a temporally aware tactile encoder and token-level integration. Paired simulation and real-world settings also enable the study of sim-real co-training.
+Building on the benchmark, **OpenVTLA** adapts a pretrained vision-language-action model to touch through a temporally aware tactile encoder and token-level integration.
 
 <details>
 <summary><strong>Authors and affiliations</strong></summary>
@@ -49,79 +49,59 @@ Yifan Wu<sup>1,*</sup>, Qin Li<sup>3,*</sup>, Nan Min<sup>1,*</sup>, Guojin Zhon
 
 ## Highlights
 
-| Simulation tasks | Paired real-world tasks | Tactile capabilities | Tactile sensor types |
+| Simulation tasks (UIPC) | Embodied setups | Tactile sensor types | Runtime architecture |
 | :---: | :---: | :---: | :---: |
-| **11** | **8** | **4** | **3** |
+| **9** | **4** | **3** | **Isaac Sim 6.1 / Lab 3.0 + UIPC** |
 
-- **Evaluate what vision misses.** Test physical-property perception, fragility-aware interaction, contact-rich manipulation, and precision manipulation under task-specific success criteria.
-- **Connect simulation with reality.** Corresponding assets and task configurations support comparative evaluation across domains, with two gripper setups and three tactile sensor types.
-- **Study how touch enters a policy.** Compare four tactile representations and five integration strategies for adapting pretrained VLAs.
-- **Collect, learn, and evaluate.** Scripted experts, multimodal HDF5 trajectories, local learning workflows, and remote policy adapters share task and observation interfaces.
+- **Process-isolated UIPC tactile physics:** `openvitac_tactile` runs soft-body contact physics (`pyuipc`) in an isolated worker alongside Isaac Lab / PhysX, driving **GsMini**, **XenseWS**, and **Neote** sensors across **Franka Panda** and **Robotiq 2F-85** grippers.
+- **Unified task & policy interface:** Deterministic seeding, domain randomization, scripted experts, compact RGB-JPEG HDF5 v2 recording, custom Python policies, and built-in **OpenPI / OpenVTLA WebSocket** evaluation share one CLI (`openvitac`).
+- **End-to-end training & serving:** [`examples/training/`](examples/training/) provides dataset conversion, OpenVTLA / π₀.₅ fine-tuning, and WebSocket serving; [`examples/policies/`](examples/policies/) provides ready-to-run adapters and mock servers.
 
 ## Benchmark
-
-The paper's task suite spans four complementary capabilities. **All 11 tasks are evaluated in simulation; eight have paired real-world evaluations.**
-
-| Capability | What it tests | Simulation tasks | Paired real-world tasks |
-| :--- | :--- | :--- | :--- |
-| **Property perception** | Infer physical properties that are visually ambiguous | Weight classification, hardness classification, roughness classification, roughness-guided regrasp, empty-can selection | Roughness classification, empty-can selection |
-| **Fragility-aware** | Regulate contact without damaging delicate objects | Grasp chip | Grasp chip |
-| **Contact-rich** | Maintain effective contact during manipulation | Gear assembly, pull drawer | Gear assembly, pull drawer |
-| **Precision** | Align and insert under tight geometric tolerances | Insert USB, insert block v1, insert block v2 | Insert USB, insert block v1, insert block v2 |
 
 <details>
 <summary><strong>View the capability taxonomy</strong></summary>
 
 <p align="center">
-  <img src="docs/media/capability_taxonomy.png" width="760" alt="Taxonomy of the four tactile capabilities and their benchmark tasks.">
+  <img src="docs/media/capability_taxonomy.png" width="760" alt="Taxonomy of tactile capabilities and benchmark tasks.">
 </p>
 
 </details>
 
-Task implementations live in [`envs/`](envs/); sensor configurations live in [`task_config/`](task_config/). The repository also includes additional manipulation scenarios beyond the paper suite. The default batch collection list is an eight-task development suite; select tasks explicitly for benchmark experiments and use the intended task conditions.
+Nine UIPC-ported manipulation tasks are registered in [`openvitac_tasks`](packages/tasks/src/openvitac_tasks/):
 
-### From real-world references to simulation
+| Category | Tasks |
+| :--- | :--- |
+| **Property perception** | `weight_classification`, `hardness_classification`, `roughness_classification`, `roughness_guided_regrasp`, `empty_can_selection` |
+| **Contact-rich** | `gear_assembly`, `pull_drawer` |
+| **Precision insertion** | `insert_USB`, `insert_block` |
 
-An agent-assisted pipeline reconstructs task-relevant assets and builds corresponding simulation tasks. Scene diversification varies backgrounds, workspace appearance, and surrounding context while preserving the task configuration.
+### Four Embodiment × Sensor Combinations
 
-<p align="center">
-  <a href="docs/media/real_sim_alignment.png"><img src="docs/media/real_sim_alignment.png" width="100%" alt="Agent-assisted real-to-sim alignment: reconstructing objects and constructing corresponding simulation tasks from real-world references."></a>
-</p>
+Any task can be run across four hardware/sensor combinations via `--embodiment` and `--sensor`:
 
-<details>
-<summary><strong>Explore scene diversity</strong></summary>
-
-<p align="center">
-  <img src="docs/media/scene_diversity.png" width="100%" alt="A manipulation scene rendered with different backgrounds and workspace appearances.">
-</p>
-
-</details>
-
-### Three sensors, a common workflow
-
-| Sensor | Configuration | Tactile observations |
+| Embodiment | Sensor | Recorded tactile streams |
 | :--- | :--- | :--- |
-| **GelSight** | [`gelsight.yml`](task_config/gelsight.yml) | RGB, marker RGB, marker motion, depth, pose |
-| **Xense** | [`xense.yml`](task_config/xense.yml) | RGB, marker RGB, marker motion, depth, pose |
-| **Neote** | [`neote.yml`](task_config/neote.yml) / [`neote_force_field.yml`](task_config/neote_force_field.yml) | Gel-particle or dense force-field exports |
+| `franka_panda_gsmini` | `gsmini` (default) | `rgb`, `marker_rgb`, `depth` (320×240, 7×9 markers) |
+| `franka_panda_gsmini` | `neote` | `rgb`, `gel_particle`, `force_field`, `force_field_img`, `depth` |
+| `franka_panda_xense` | `xense_ws` | `rgb`, `marker_rgb`, `depth` (400×700, 20×11 markers) |
+| `franka_robotiq_xense` | `xense_ws` | `rgb`, `marker_rgb`, `depth` (400×700, 20×11 markers) |
 
-The two Neote configurations select different representations from the same sensor. See the [configuration guide](docs/Usage.md#task-config-hyperparameters) for export settings and policy input requirements.
+<p align="center">
+  <a href="docs/media/real_sim_alignment.png"><img src="docs/media/real_sim_alignment.png" width="100%" alt="Agent-assisted real-to-sim alignment."></a>
+</p>
 
 ## OpenVTLA
 
-**Temporal touch, integrated early.** OpenVTLA uses **AnyTouch2** to encode tactile history into compact tokens, projects them to the VLM hidden dimension, and prepends them to the visual token sequence of **π₀.₅**. It preserves the original vision-language and action-generation pathway without an additional fusion module or tactile-specific expert.
-
 <p align="center">
-  <a href="docs/media/tactile_design.png"><img src="docs/media/tactile_design.png" width="100%" alt="Tactile adaptation design space: four tactile representations and five integration strategies for pretrained VLAs."></a>
-  <br>
-  <sub>What should touch represent, and where should it enter the policy?</sub>
+  <a href="docs/media/tactile_design.png"><img src="docs/media/tactile_design.png" width="100%" alt="Tactile adaptation design space for pretrained VLAs."></a>
 </p>
 
-The repository includes an [OpenPI vision/tactile client](policy/openpi/README.md) and [deployment configurations](policy/openpi/abs_joint/). Remote-policy evaluation requires a separately configured model server and checkpoints. Model and dataset release links will be added when available.
+OpenVTLA prepends AnyTouch2 temporal tactile tokens (`[-6, -4, -2, 0]` frames at 60 Hz) to **π₀.₅** without altering the action expert. See [`examples/training/README.md`](examples/training/README.md) for training and serving details.
 
 ## Results
 
-**OpenVTLA achieves the highest reported average success rate among the evaluated policies in both domains.** The table below highlights tactile-enabled policies and the π₀.₅ backbone.
+Paper benchmark results across original 11 simulation / 8 real-world tasks:
 
 | Policy | Family | Simulation success (%) | Real-world success (%) |
 | :--- | :---: | ---: | ---: |
@@ -131,89 +111,107 @@ The repository includes an [OpenPI vision/tactile client](policy/openpi/README.m
 | N0-TWAM | WAM | 53.3 | 48.5 |
 | π₀.₅ | VLA | 48.6 | 41.0 |
 
-*Reported manuscript results. Each policy is trained per task; averages are unweighted means across 11 simulation tasks or 8 real-world tasks. The two domain averages cover different task sets.*
-
-- **Sim-real consistency:** Pearson **r = 0.913** across nine policies with complete results on the eight shared tasks. OpenVTLA and FTP-1 rank first and second in both domains.
-- **Simulation supports real-world learning:** with **100 real demonstrations per task**, adding **500 simulated demonstrations** improves OpenVTLA from **20% to 40%** on USB insertion and **50% to 60%** on gear assembly.
-
-See the [project website](https://fvl-repo.github.io/OpenViTac/) for per-task comparisons and the complete evaluated policy set.
-
 ## Quick start
 
-### Install
+### 1. Environment Setup
 
-**Environment:** Ubuntu Linux, an NVIDIA GPU, Python 3.10, CUDA 12.4-compatible PyTorch, Isaac Sim 4.5.0, and Isaac Lab 2.1.1. The installer sets up cuRobo and the bundled modified TacEx/UIPC packages.
+Requires Linux x86-64, NVIDIA GPU, Python 3.12, and [`uv`](https://docs.astral.sh/uv/):
 
 ```bash
 git clone https://github.com/FVL-Repo/OpenViTac.git
 cd OpenViTac
-
-# Initialize Conda in your shell before running the installer.
-conda activate base
-bash scripts/install.sh
-conda activate OpenViTac
+uv sync
 ```
 
-Use the bundled `third_party/TacEx` source: OpenViTac depends on project-specific sensor and simulation changes. Building libuipc can take substantial time. See the [installation guide](docs/Installation.md) for the component-by-component setup.
-
-### Collect a first demonstration
-
-From the repository root, try one successful USB-insertion episode with GelSight observations over seeds 0 through 4:
+List registered tasks and presets:
 
 ```bash
-python scripts/collect_data.py insert_USB task_config/gelsight.yml \
-  --gpu 0 \
-  --start_seed 0 \
-  --max_seed 4 \
-  --episode_num 1
+uv run openvitac tasks
 ```
 
-The supplied GelSight configuration writes to `data_gelsight/insert_USB/gelsight/`. Successful episodes include HDF5 trajectories and preview videos; failed attempts are recorded for resumable collection. If no attempt succeeds within the seed range, increase `--max_seed`.
+### 2. Collect Scripted Demonstrations
 
-For larger runs and policy learning, continue with:
+```bash
+# Single episode on default Franka Panda + GsMini
+uv run openvitac collect insert_USB --seed 0 --out output
 
-- [Serial, balanced, and parallel data collection](docs/Usage.md#data-collection)
-- [HDF5 observation schema](docs/Collection.md)
-- [ACT preprocessing and training](docs/Usage.md#training)
-- [Policy rollout and evaluation](docs/Usage.md#inference--rollout)
+# Multi-seed batch with Robotiq 2F-85 + XenseWS
+uv run openvitac collect gear_assembly --seeds 0..9 \
+  --embodiment franka_robotiq_xense --sensor xense_ws --out output
 
-> **Data paths:** ACT preprocessing expects `data/<task>/<config>`. When preparing ACT datasets, set `save_dir: ./data` in the collection configuration or provide a link to your collected dataset, as described in the workflow guide.
+# Neote particle + dense force-field streams
+uv run openvitac collect weight_classification --episodes 5 \
+  --embodiment franka_panda_gsmini --sensor neote --out output
+```
 
-## Documentation
-
-| I want to… | Start here |
-| :--- | :--- |
-| Set up the simulator and dependencies | [Installation](docs/Installation.md) |
-| Collect data, configure sensors, and train ACT | [Workflow guide](docs/Usage.md) |
-| Understand observations and saved trajectories | [Data collection and schema](docs/Collection.md) |
-| Add a task | [Task creation](docs/TaskCreation.md) |
-| Connect a new policy | [Policy deployment](docs/Deploy.md) |
-| Generate diverse trajectories with RFCL | [RL-based data collection](docs/RLDataCollection.md) |
-| Use an existing policy adapter | [OpenPI](policy/openpi/README.md), [FTP-1](policy/ftp-1/README.md), [N0-VTLA](policy/n0-vtla/README_commands.md), [InternVLA-A1.5](policy/internvla_a1_5/README_commands.md) |
+Each episode writes a self-contained HDF5 v2 trajectory (`episode.h5`), preview video (`video.mp4`), run log, and `summary.json`.
 
 <details>
-<summary><strong>Repository map</strong></summary>
+<summary><strong>HDF5 v2 schema overview</strong></summary>
 
 ```text
-OpenViTac/
-├── envs/              # Tasks, robots, cameras, and tactile sensors
-├── task_config/       # Sensor observations and task settings
-├── assets/            # Robot, object, and scene assets
-├── asset_tools/       # Asset-processing utilities
-├── scripts/           # Collection, evaluation, installation, and RFCL
-├── bash_scripts/      # Batch workflows and task-specific conditions
-├── policy/            # Local learning baselines and remote policy clients
-├── encoder/           # Tactile representation learning
-├── docs/              # Guides and project figures
-├── tests/             # Task and learning workflow tests
-└── third_party/       # Bundled simulation dependencies
+root attrs: schema_version=2, task_id, sim_dt, seed, instruction, outcome, image_encoding="jpeg_rgb"
+├── step                             (T,) int64
+├── timestamp_us                     (T,) int64
+├── embodiment/
+│   ├── joint                        (T, J) float32
+│   ├── joint_vel                    (T, J) float32
+│   ├── action                       (T, A) float32
+│   ├── state                        (T, 8) float32    [7 arm joints, 1 scalar gripper]
+│   └── ee                           (T, 7) float32    [x, y, z, qw, qx, qy, qz]
+├── observation/<role>/rgb           (T,) vlen uint8   RGB-JPEG bytes
+├── tactile/<side>/
+│   ├── rgb | marker_rgb | gel_particle | force_field_img   (T,) vlen uint8 RGB-JPEG
+│   ├── depth                        (T, H, W) float32
+│   ├── force_field                  (T, Hf, Wf, 3) float32
+│   └── pose                         (T, 7) float32
+├── actor/<name>                     (T, 7) float32    [x, y, z, qw, qx, qy, qz]
+└── meta/                            joint_names, action, cameras, tactile, randomization
 ```
 
 </details>
 
-## Citation
+### 3. Train & Evaluate Policies
 
-If OpenViTac is useful for your research, please consider citing our work. This is a preliminary citation; publication details will be added with the paper release.
+```bash
+# Evaluate a custom Python policy
+PYTHONPATH=. uv run openvitac eval insert_USB \
+  --policy examples.policies.custom_policy:HoldPosePolicy --episodes 3
+
+# Evaluate an OpenVTLA WebSocket policy server
+uv run openvitac eval insert_USB --policy ws://127.0.0.1:8000 \
+  --control-mode relative_joint --open-loop-horizon 8 --action-repeat 2 \
+  --tactile-history-frames 4 --tactile-history-stride 2 --episodes 10
+```
+
+See [`examples/README.md`](examples/README.md) for the complete policy integration and OpenVTLA training guide.
+
+## Repository Map
+
+```text
+OpenViTac/
+├── packages/
+│   ├── spec/        # Pure-data embodiment, sensor, tool, and scene specs
+│   ├── tactile/     # Process-isolated UIPC soft-body tactile worker & client
+│   ├── sim/         # Isaac Sim / Lab scene builder, Env wrapper, optical renderers
+│   ├── tasks/       # Nine benchmark tasks, motion primitives, and scripted experts
+│   ├── data/        # HDF5 v2 reader/writer with RGB-JPEG image encoding
+│   └── cli/         # `openvitac` CLI (tasks, collect, eval, sample-seeds) & OpenPI client
+├── examples/
+│   ├── policies/    # Custom Python policy, OpenPI mock server, HDF5 reader examples
+│   └── training/    # Self-contained OpenVTLA / pi0.5 LeRobot conversion, training, serving
+└── assets/          # Robot, tactile gelpad, and object USD/tet meshes
+```
+
+## Documentation
+
+| Topic | Where to look |
+| :--- | :--- |
+| Connect custom Python policies & OpenPI WebSocket servers | [Policy & training guide](examples/README.md) |
+| Convert HDF5 to LeRobot, train & serve OpenVTLA / π₀.₅ | [Training guide](examples/training/README.md) |
+| CLI reference | `uv run openvitac --help` |
+
+## Citation
 
 ```bibtex
 @misc{wu2026openvitac,
@@ -228,7 +226,3 @@ If OpenViTac is useful for your research, please consider citing our work. This 
   year={2026}
 }
 ```
-
----
-
-Questions, reproducibility issues, or new task ideas? [Open an issue](https://github.com/FVL-Repo/OpenViTac/issues).

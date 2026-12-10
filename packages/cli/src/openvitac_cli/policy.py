@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import inspect
+from collections import deque
 from collections.abc import Callable, Mapping
 from typing import Any, Literal, Protocol, cast
 from urllib.parse import urlparse
@@ -182,6 +183,7 @@ def build_openpi_observation(
     *,
     image_size: int = 224,
     send_tactile: bool = True,
+    tactile_clips: Mapping[str, npt.NDArray[np.uint8]] | None = None,
 ) -> dict[str, Any]:
     """Translate :class:`EnvObservation` into an OpenPI WebSocket payload dict."""
     if "head" not in obs.images:
@@ -198,13 +200,22 @@ def build_openpi_observation(
             obs.images["wrist"], image_size
         )
     if send_tactile and obs.tactile is not None:
-        for side, key in (
-            ("left", "observation/left_tactile_image"),
-            ("right", "observation/right_tactile_image"),
-        ):
-            tac_img = _tactile_image_for_side(obs.tactile, side)
-            if tac_img is not None:
-                payload[key] = _resize_rgb_uint8(tac_img, image_size)
+        if tactile_clips is not None:
+            for side, key in (
+                ("left", "observation/left_tactile_clip"),
+                ("right", "observation/right_tactile_clip"),
+            ):
+                clip = tactile_clips.get(side)
+                if clip is not None:
+                    payload[key] = clip
+        else:
+            for side, key in (
+                ("left", "observation/left_tactile_image"),
+                ("right", "observation/right_tactile_image"),
+            ):
+                tac_img = _tactile_image_for_side(obs.tactile, side)
+                if tac_img is not None:
+                    payload[key] = _resize_rgb_uint8(tac_img, image_size)
     return payload
 
 
@@ -232,6 +243,10 @@ class OpenPiWebsocketPolicy:
         control_mode: ControlMode = "abs_joint",
         image_size: int = 224,
         send_tactile: bool = True,
+        tactile_history_frames: int = 1,
+        tactile_history_stride: int = 2,
+        record_every: int = 2,
+        action_repeat: int = 1,
         api_key: str | None = None,
         open_timeout: float = 10.0,
     ) -> None:
@@ -246,17 +261,44 @@ class OpenPiWebsocketPolicy:
             )
         if image_size < 1:
             raise ValueError(f"--image-size must be at least 1, got {image_size}")
+        if tactile_history_frames < 1:
+            raise ValueError(
+                "--tactile-history-frames must be at least 1, "
+                f"got {tactile_history_frames}"
+            )
+        if tactile_history_stride < 1:
+            raise ValueError(
+                "--tactile-history-stride must be at least 1, "
+                f"got {tactile_history_stride}"
+            )
+        if record_every < 1:
+            raise ValueError(f"--record-every must be at least 1, got {record_every}")
+        if action_repeat < 1:
+            raise ValueError(f"--action-repeat must be at least 1, got {action_repeat}")
         self._uri = uri
         self._open_loop_horizon = int(open_loop_horizon)
         self._control_mode: ControlMode = control_mode
         self._image_size = int(image_size)
         self._send_tactile = bool(send_tactile)
+        self._tactile_history_frames = int(tactile_history_frames)
+        self._tactile_history_stride = int(tactile_history_stride)
+        self._record_every = int(record_every)
+        self._action_repeat = int(action_repeat)
         self._api_key = api_key
         self._open_timeout = float(open_timeout)
         self._ws: Any = None
         self._server_metadata: dict[str, Any] = {}
         self._chunk: npt.NDArray[np.float32] | None = None
         self._chunk_idx = 0
+        self._repeat_left = 0
+        self._tick_count = 0
+        max_hist = (
+            self._tactile_history_frames - 1
+        ) * self._tactile_history_stride + 1
+        self._tactile_history: dict[str, deque[npt.NDArray[np.uint8]]] = {
+            "left": deque(maxlen=max_hist),
+            "right": deque(maxlen=max_hist),
+        }
 
     @property
     def server_metadata(self) -> dict[str, Any]:
@@ -299,18 +341,55 @@ class OpenPiWebsocketPolicy:
         del task, obs, world
         self._chunk = None
         self._chunk_idx = 0
+        self._repeat_left = 0
+        self._tick_count = 0
+        for buf in self._tactile_history.values():
+            buf.clear()
         self._ensure_connected()
+
+    def _record_tactile_history(self, obs: EnvObservation) -> None:
+        if not self._send_tactile or self._tactile_history_frames <= 1:
+            return
+        if obs.tactile is None:
+            return
+        if self._tick_count % self._record_every != 0 and all(
+            len(buf) > 0 for buf in self._tactile_history.values()
+        ):
+            return
+        for side, buf in self._tactile_history.items():
+            img = _tactile_image_for_side(obs.tactile, side)
+            if img is not None:
+                buf.append(_resize_rgb_uint8(img, self._image_size))
+
+    def _tactile_clips(self) -> dict[str, npt.NDArray[np.uint8]] | None:
+        if not self._send_tactile or self._tactile_history_frames <= 1:
+            return None
+        clips: dict[str, npt.NDArray[np.uint8]] = {}
+        for side, buf in self._tactile_history.items():
+            if not buf:
+                continue
+            n = len(buf)
+            indices = [
+                max(0, n - 1 - k * self._tactile_history_stride)
+                for k in reversed(range(self._tactile_history_frames))
+            ]
+            clips[side] = np.ascontiguousarray(
+                np.stack([buf[idx] for idx in indices], axis=0), dtype=np.uint8
+            )
+        return clips or None
 
     def act(self, obs: EnvObservation, *, world: Any) -> npt.NDArray[np.float32]:
         del world
         from . import msgpack_numpy
 
+        self._record_tactile_history(obs)
         if self._chunk is None or self._chunk_idx >= len(self._chunk):
             conn = self._ensure_connected()
             payload = build_openpi_observation(
                 obs,
                 image_size=self._image_size,
                 send_tactile=self._send_tactile,
+                tactile_clips=self._tactile_clips(),
             )
             conn.send(msgpack_numpy.packb(payload))
             response = conn.recv()
@@ -339,9 +418,14 @@ class OpenPiWebsocketPolicy:
                 actions[: self._open_loop_horizon], dtype=np.float32
             )
             self._chunk_idx = 0
+            self._repeat_left = self._action_repeat
 
         action = self._chunk[self._chunk_idx]
-        self._chunk_idx += 1
+        self._repeat_left -= 1
+        if self._repeat_left <= 0:
+            self._chunk_idx += 1
+            self._repeat_left = self._action_repeat
+        self._tick_count += 1
         return action
 
     def close(self) -> None:
@@ -352,6 +436,10 @@ class OpenPiWebsocketPolicy:
                 self._ws = None
         self._chunk = None
         self._chunk_idx = 0
+        self._repeat_left = 0
+        self._tick_count = 0
+        for buf in self._tactile_history.values():
+            buf.clear()
 
 
 def resolve_policy(
@@ -361,6 +449,10 @@ def resolve_policy(
     control_mode: ControlMode = "abs_joint",
     image_size: int = 224,
     send_tactile: bool = True,
+    tactile_history_frames: int = 1,
+    tactile_history_stride: int = 2,
+    record_every: int = 2,
+    action_repeat: int = 1,
 ) -> Policy:
     """Resolve ``expert``, ``idle``, ``ws[s]://...``, or ``module:callable``."""
     if spec == "expert":
@@ -374,6 +466,10 @@ def resolve_policy(
             control_mode=control_mode,
             image_size=image_size,
             send_tactile=send_tactile,
+            tactile_history_frames=tactile_history_frames,
+            tactile_history_stride=tactile_history_stride,
+            record_every=record_every,
+            action_repeat=action_repeat,
         )
     if ":" in spec:
         return CallablePolicy(spec)
