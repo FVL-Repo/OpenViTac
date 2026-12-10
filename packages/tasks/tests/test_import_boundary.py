@@ -62,11 +62,14 @@ class TaskImportBoundaryTests(unittest.TestCase):
                 self.assertFalse(hasattr(binding.sensor, "gripper_kind"))
                 self.assertTrue(binding.pad_key)
 
-    def test_robotiq_task_declares_adaptive_capability(self) -> None:
-        task = TASKS["gear_assembly"]
-        self.assertIn("adaptive_close", task.required_capabilities)
+    def test_task_required_capabilities_subset_of_default_embodiment(self) -> None:
+        for task in TASKS.values():
+            self.assertTrue(
+                task.required_capabilities <= task.embodiment.gripper.capabilities
+            )
         self.assertIn(
-            "adaptive_close", task.embodiment.gripper.capabilities
+            "adaptive_close",
+            TASKS["gear_assembly"].embodiment.gripper.capabilities,
         )
 
 

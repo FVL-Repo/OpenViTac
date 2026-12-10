@@ -327,5 +327,4 @@ GearAssembly = Task(
     success=_success,
     timeout_s=25.0,
     randomizer=_randomize,
-    required_capabilities=frozenset({"adaptive_close", "percent_open"}),
 )
