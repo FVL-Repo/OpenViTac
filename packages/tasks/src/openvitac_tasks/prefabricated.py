@@ -2,6 +2,7 @@ from typing import Literal
 
 from .base import Task
 from .tasks import (
+    EmptyCanSelection,
     GearAssembly,
     HardnessClassification,
     InsertBlock,
@@ -13,6 +14,7 @@ from .tasks import (
 )
 
 TaskName = Literal[
+    "empty_can_selection",
     "gear_assembly",
     "hardness_classification",
     "insert_block",
@@ -24,6 +26,7 @@ TaskName = Literal[
 ]
 
 TASKS: dict[TaskName, Task] = {
+    "empty_can_selection": EmptyCanSelection,
     "gear_assembly": GearAssembly,
     "hardness_classification": HardnessClassification,
     "insert_block": InsertBlock,

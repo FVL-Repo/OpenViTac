@@ -34,6 +34,9 @@ VOLUME_TOL = 1e-3
 # truth for migration state: a listed task is skipped by the property checks,
 # but the gate verifies it really fails one, so a fixed task must be removed.
 NOT_READY: dict[TaskName, str] = {
+    "empty_can_selection": (
+        "multi-mesh visual can USDs use simplified cylinder proxy tet meshes"
+    ),
     "insert_block": (
         "tet bbox tolerance: half_cylinder 9.31 um, hexagon 9.25 um vs the "
         "gate's 1 um"

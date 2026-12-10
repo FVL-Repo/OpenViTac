@@ -35,7 +35,7 @@ def _fake_frames_and_surfaces(cfg):
 
 class TaskObjectUsdMetaTests(unittest.TestCase):
     def test_every_task_object_keeps_usd_provenance(self) -> None:
-        self.assertEqual(len(TASKS), 8)
+        self.assertEqual(len(TASKS), 9)
         for name, task in TASKS.items():
             with self.subTest(task=name):
                 cfg = tactile_plan_from_scene(task.scene_spec())
