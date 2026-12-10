@@ -346,6 +346,40 @@ class ObjectSurfaceTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             object_depth((_surface(),), {}, PAD_TO_WORLD, INTRINSICS, IMAGE_SIZE)
 
+    def test_deformable_object_uses_live_vertices(self) -> None:
+        vertices, triangles = _box(0.008, 0.0, 0.008)
+        surface = ObjectSurface.from_mesh(
+            body="soft",
+            prim_path="/World/soft",
+            vertices=vertices,
+            triangles=triangles,
+            deformable=True,
+        )
+        with self.assertRaises(KeyError):
+            object_depth((surface,), {}, PAD_TO_WORLD, INTRINSICS, IMAGE_SIZE)
+        # Deform vertices to indent shallower (0.002 m in pad coords -> z=0.002).
+        deformed_1 = surface.world_vertices(_pose(0.002))
+        d1 = object_depth(
+            (surface,),
+            {"soft": np.eye(4)},
+            PAD_TO_WORLD,
+            INTRINSICS,
+            IMAGE_SIZE,
+            live_vertices={"soft": deformed_1},
+        )
+        # Deeper (pushed further into gel, smaller pad z).
+        deformed_2 = surface.world_vertices(_pose(0.001))
+        d2 = object_depth(
+            (surface,),
+            {"soft": np.eye(4)},
+            PAD_TO_WORLD,
+            INTRINSICS,
+            IMAGE_SIZE,
+            live_vertices={"soft": deformed_2},
+        )
+        self.assertTrue(np.isfinite(d1).any())
+        self.assertGreater(float(np.nanmin(d1)), float(np.nanmin(d2)))
+
 
 if __name__ == "__main__":
     unittest.main()

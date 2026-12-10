@@ -83,6 +83,40 @@ class PadSurface:
         object.__setattr__(self, "triangles", triangles)
 
 
+@dataclass(frozen=True)
+class ObjectSurface:
+    """Rest surface returned by the worker for one FEM object."""
+
+    name: str
+    slot: int
+    rest_vertices: npt.NDArray[np.float64]
+    triangles: npt.NDArray[np.int32]
+
+    def __post_init__(self) -> None:
+        vertices = np.asarray(self.rest_vertices, dtype=np.float64)
+        triangles = np.asarray(self.triangles, dtype=np.int32)
+        if vertices.ndim != 2 or vertices.shape[1] != 3:
+            raise ValueError(
+                f"object surface {self.name!r} vertices must be (V,3)"
+            )
+        if triangles.ndim != 2 or triangles.shape[1] != 3:
+            raise ValueError(
+                f"object surface {self.name!r} triangles must be (F,3)"
+            )
+        if vertices.shape[0] == 0 or triangles.shape[0] == 0:
+            raise ValueError(f"object surface {self.name!r} is empty")
+        if not np.isfinite(vertices).all():
+            raise ValueError(
+                f"object surface {self.name!r} vertices are not finite"
+            )
+        if int(triangles.min()) < 0 or int(triangles.max()) >= vertices.shape[0]:
+            raise ValueError(
+                f"object surface {self.name!r} indices are out of range"
+            )
+        object.__setattr__(self, "rest_vertices", vertices)
+        object.__setattr__(self, "triangles", triangles)
+
+
 def objects_from_actors(actors: Iterable[Actor]) -> tuple[ObjectCfg, ...]:
     """Map dynamic scene actors to tactile object declarations.
 
@@ -398,6 +432,7 @@ class TactileBridge:
         self._pad_world_frames: dict[str, npt.NDArray[np.float64]] = {}
         self._pad_surfaces: dict[str, PadSurface] = {}
         self._pad_surfaces_by_handle: dict[PadHandle, PadSurface] = {}
+        self._object_surfaces: dict[str, ObjectSurface] = {}
         self._pad_handles: dict[str, PadHandle] = {}
         self._object_handles: dict[str, ObjectHandle] = {}
         self._last_state: TactileState | None = None
@@ -465,6 +500,11 @@ class TactileBridge:
     def pad_surfaces_by_name(self) -> Mapping[str, PadSurface]:
         """Compatibility view of rest surfaces keyed by pad name."""
         return MappingProxyType(self._pad_surfaces)
+
+    @property
+    def object_surfaces_by_name(self) -> Mapping[str, ObjectSurface]:
+        """Rest surface topology for deformable FEM objects, keyed by name."""
+        return MappingProxyType(self._object_surfaces)
 
     @property
     def latest_observation(self) -> TactileObservation | None:
@@ -540,6 +580,16 @@ class TactileBridge:
         if self._object_handles.get(handle.name) != handle:
             raise ValueError(f"unknown object handle {handle!r}")
         index = handle.index
+        vertices: npt.NDArray[np.float32] | None = None
+        slot = int(state.object_surface_slot[index])
+        if slot >= 0:
+            n = int(state.object_surface_n_vertices[slot])
+            if n > 0:
+                vertices = np.array(
+                    state.object_surface_vertices[slot, :n],
+                    dtype=np.float32,
+                    copy=True,
+                )
         return ObjectState(
             handle=handle,
             seq=state.seq,
@@ -551,6 +601,7 @@ class TactileBridge:
                 state.object_pose[index], dtype=np.float64, copy=True
             ),
             valid=bool(state.object_valid[index]),
+            vertices=vertices,
         )
 
     def start(self, cfg: TactileCfg | None = None) -> None:
@@ -702,6 +753,32 @@ class TactileBridge:
                 surfaces_by_handle[handle] = surface
         self._pad_surfaces = surfaces
         self._pad_surfaces_by_handle = surfaces_by_handle
+        raw_obj_surfaces: Any = ack.get("object_surfaces")
+        obj_surfaces: dict[str, ObjectSurface] = {}
+        if raw_obj_surfaces is not None:
+            if not isinstance(raw_obj_surfaces, list):
+                raise ValueError("worker reset object_surfaces payload must be a list")
+            for entry_raw in cast(list[Any], raw_obj_surfaces):
+                if not isinstance(entry_raw, dict):
+                    raise ValueError(
+                        "worker reset object_surface entry must be an object"
+                    )
+                entry = cast(dict[str, Any], entry_raw)
+                obj_surface = ObjectSurface(
+                    name=str(entry["name"]),
+                    slot=int(entry["slot"]),
+                    rest_vertices=np.asarray(
+                        entry["rest_vertices"], dtype=np.float64
+                    ),
+                    triangles=np.asarray(entry["triangles"], dtype=np.int32),
+                )
+                if obj_surface.name not in self._object_handles:
+                    raise ValueError(
+                        f"worker returned unregistered object surface "
+                        f"{obj_surface.name!r}"
+                    )
+                obj_surfaces[obj_surface.name] = obj_surface
+        self._object_surfaces = obj_surfaces
         latest_fn = getattr(runtime, "latest", None)
         initial = latest_fn() if callable(latest_fn) else None
         self._last_state = initial
@@ -803,6 +880,7 @@ class TactileBridge:
                 name=handle.name,
                 pose_xyzw=obj.pose_xyzw.astype(np.float32),
                 valid=obj.valid,
+                vertices=obj.vertices,
             )
         return TactileObservation(
             seq=state.seq,

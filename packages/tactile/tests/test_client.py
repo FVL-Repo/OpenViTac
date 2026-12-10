@@ -221,6 +221,7 @@ class ClientTests(unittest.TestCase):
                     object_handles=[],
                     initial_state=lambda: fake_state,
                     pad_surface_data=lambda: [],
+                    object_surface_data=lambda: [],
                     close=lambda: None,
                 )
                 sent: list[dict[str, object]] = []

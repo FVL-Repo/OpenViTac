@@ -42,6 +42,18 @@ class _Collection:
         return _Slot(array)
 
 
+class _Triangles:
+    def __init__(self, count: int) -> None:
+        self._tris = (
+            np.array([[0, 1, 2]], dtype=np.int64)
+            if count >= 3
+            else np.zeros((0, 3), dtype=np.int64)
+        )
+
+    def topo(self) -> _Slot:
+        return _Slot(self._tris)
+
+
 class _Geom:
     def __init__(self, vertices: Any) -> None:
         self.vertices_array = np.ascontiguousarray(vertices, dtype=np.float64).reshape(
@@ -66,6 +78,9 @@ class _Geom:
 
     def positions(self) -> _Slot:
         return _Slot(self.vertices_array)
+
+    def triangles(self) -> _Triangles:
+        return _Triangles(len(self.vertices_array))
 
 
 class _Recorder:

@@ -191,6 +191,9 @@ class _FakeWorld:
     def rest_camera_pose(self, body: BodyId) -> np.ndarray:
         return self._camera_pose
 
+    def object_surface(self, body: BodyId) -> tuple[np.ndarray, np.ndarray]:
+        raise KeyError(body)
+
     def camera_intrinsics(self, body: BodyId) -> np.ndarray:
         return INTRINSICS
 

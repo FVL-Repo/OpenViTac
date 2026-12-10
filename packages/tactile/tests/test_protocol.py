@@ -6,6 +6,8 @@ import numpy as np
 
 from openvitac_tactile.protocol import (
     FINGER_SHM_SIZE,
+    MAX_FEM_OBJECTS,
+    MAX_FEM_VERTS,
     MAX_OBJECTS,
     MAX_PAD_VERTS,
     MAX_PADS,
@@ -89,6 +91,31 @@ class ProtocolTests(unittest.TestCase):
         h = header(buf)
         h["checksum"] = h["checksum"] + 1.0
         self.assertIsNone(read_state(buf, 0))
+
+    def test_state_roundtrip_carries_fem_surface_vertices(self) -> None:
+        buf = bytearray(STATE_SHM_SIZE)
+        st = _state(3)
+        st.object_surface_vertices[0, 0] = [0.1, 0.2, 0.3]
+        st.object_surface_vertices[0, 1] = [0.4, 0.5, 0.6]
+        st.object_surface_n_vertices[0] = 2
+        st.object_surface_slot[0] = 0
+        hseq, _ = write_state(buf, st, write_slot=0)
+        got = read_state(buf, 0)
+        self.assertIsNotNone(got)
+        assert got is not None
+        self.assertEqual(
+            got.object_surface_vertices.shape, (MAX_FEM_OBJECTS, MAX_FEM_VERTS, 3)
+        )
+        self.assertEqual(got.object_surface_slot[0], 0)
+        self.assertEqual(got.object_surface_slot[1], -1)
+        self.assertEqual(got.object_surface_n_vertices[0], 2)
+        np.testing.assert_allclose(
+            got.object_surface_vertices[0, :2],
+            [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]],
+            atol=1e-6,
+        )
+        # Mutating FEM vertices must break checksum verification.
+        self.assertIsNone(read_state(buf, hseq))
 
 
 if __name__ == "__main__":

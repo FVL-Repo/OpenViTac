@@ -72,6 +72,21 @@ class ObjectState:
     T: NDArray[np.float64]
     pose_xyzw: NDArray[np.float64]
     valid: bool
+    vertices: NDArray[np.float32] | None = None
+
+
+@dataclass(frozen=True)
+class ObjectSurface:
+    """Rest surface returned by the worker for one deformable FEM object."""
+
+    handle: ObjectHandle
+    slot: int
+    rest_vertices: NDArray[np.float64]
+    triangles: NDArray[np.int32]
+
+    @property
+    def name(self) -> str:
+        return self.handle.name
 
 
 @dataclass(frozen=True)

@@ -34,7 +34,6 @@ VOLUME_TOL = 1e-3
 # truth for migration state: a listed task is skipped by the property checks,
 # but the gate verifies it really fails one, so a fixed task must be removed.
 NOT_READY: dict[TaskName, str] = {
-    "hardness_classification": "stub: no per-episode setup, expert or success yet",
     "insert_block": (
         "tet bbox tolerance: half_cylinder 9.31 um, hexagon 9.25 um vs the "
         "gate's 1 um"
@@ -81,6 +80,10 @@ CLOSE: dict[str, dict[str, tuple[float, float, float]]] = {
         "light_block": (0.01500, 0.001, 0.0029362),
         "heavy_block": (0.01500, 0.001, 0.0029362),
     },
+    "hardness_classification": {
+        "hard_red_block": (0.01500, 0.001, 0.0029362),
+        "soft_red_block": (0.01500, 0.001, 0.0029362),
+    },
 }
 
 # Which usd axis carries the grasp width.  pull_drawer's width is the handle
@@ -91,6 +94,7 @@ CLOSE_EXTENT_AXIS = {
     "roughness_classification": 1,
     "roughness_guided_regrasp": 1,
     "weight_classification": 1,
+    "hardness_classification": 1,
 }
 
 # Solid-hull tet proxies: the usd is hollow, so the tet mesh is the filled
@@ -424,6 +428,9 @@ class TactileCoverageTests(unittest.TestCase):
         if name == "weight_classification":
             label = randomization.metadata["weight_label"]
             return f"/World/actors/{label}_block"
+        if name == "hardness_classification":
+            label = randomization.metadata["hardness_label"]
+            return f"/World/actors/{label}_red_block"
         if name == "insert_block":
             target = randomization.metadata["target_block"]
             return f"/World/actors/{INSERT_TARGETS[target]}"

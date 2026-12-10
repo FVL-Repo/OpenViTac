@@ -406,9 +406,12 @@ class NeoteSensor:
         bodies = {BodyId(self.binding.body_name)}
         if self.finger_body is not None:
             bodies.add(BodyId(self.finger_body))
+        deformables = {handles.soft_body.id} | {
+            obj.id for obj in handles.objects if obj.deformable
+        }
         return Requires(
             bodies=frozenset(bodies),
-            deformables=frozenset({handles.soft_body.id}),
+            deformables=frozenset(deformables),
             cameras=frozenset({handles.camera}),
             objects=frozenset(obj.id for obj in handles.objects),
         )
@@ -481,13 +484,17 @@ class NeoteSensor:
 
         objects = []
         for obj in handles.objects:
-            vertices, object_triangles = load_usd_surface(obj.usd_path)
+            if obj.deformable:
+                vertices, object_triangles = world.object_surface(obj.id)
+            else:
+                vertices, object_triangles = load_usd_surface(obj.usd_path)
             objects.append(
                 ObjectSurface.from_mesh(
                     body=str(obj.id),
                     prim_path=obj.prim_path,
                     vertices=vertices,
                     triangles=object_triangles,
+                    deformable=obj.deformable,
                 )
             )
 
@@ -833,7 +840,16 @@ class BoundNeoteSensor:
             obj.body: snap.pose(BodyId(obj.body)).matrix
             for obj in self.visual.objects
         }
-        depth = self.visual.object_depth(poses, camera_pose)
+        live_vertices = {
+            obj.body: snap.deformable(BodyId(obj.body)).vertices
+            for obj in self.visual.objects
+            if obj.deformable
+        }
+        depth = self.visual.object_depth(
+            poses,
+            camera_pose,
+            live_vertices=live_vertices or None,
+        )
         height_mm = self.visual.height_map_mm(depth)
 
         need_optical = bool(

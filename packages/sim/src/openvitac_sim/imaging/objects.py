@@ -56,6 +56,7 @@ class ObjectSurface:
     vertices: FloatArray
     triangles: NDArray[np.int32]
     camera_facing_only: bool
+    deformable: bool = False
 
     @classmethod
     def from_mesh(
@@ -65,6 +66,7 @@ class ObjectSurface:
         prim_path: str,
         vertices: NDArray[np.floating[Any]],
         triangles: NDArray[np.integer[Any]],
+        deformable: bool = False,
     ) -> ObjectSurface:
         """Validate and cache one object's triangles; reject unusable meshes."""
         points = np.asarray(vertices, dtype=np.float64).reshape(-1, 3)
@@ -100,6 +102,7 @@ class ObjectSurface:
             vertices=points,
             triangles=tris,
             camera_facing_only=camera_facing_only,
+            deformable=deformable,
         )
 
     def world_vertices(self, pose: NDArray[np.floating[Any]]) -> FloatArray:
@@ -116,6 +119,7 @@ def object_depth(
     image_size: tuple[int, int],
     *,
     max_depth: float | None = None,
+    live_vertices: Mapping[str, NDArray[np.floating[Any]]] | None = None,
 ) -> FloatArray:
     """Nearest declared-object surface depth through the pad camera.
 
@@ -128,15 +132,24 @@ def object_depth(
     width, height = image_size
     depth = np.full((height, width), np.inf, dtype=np.float64)
     for obj in objects:
-        pose = poses.get(obj.body)
-        if pose is None:
-            raise KeyError(
-                f"no object pose for {obj.body!r}; the tick snapshot must carry "
-                "every declared contact object"
-            )
+        if obj.deformable:
+            raw_verts = None if live_vertices is None else live_vertices.get(obj.body)
+            if raw_verts is None:
+                raise KeyError(
+                    f"no live vertices for deformable object {obj.body!r}"
+                )
+            world_verts = np.asarray(raw_verts, dtype=np.float64).reshape(-1, 3)
+        else:
+            pose = poses.get(obj.body)
+            if pose is None:
+                raise KeyError(
+                    f"no object pose for {obj.body!r}; the tick snapshot must carry "
+                    "every declared contact object"
+                )
+            world_verts = obj.world_vertices(pose)
         _z_buffer(
             depth,
-            obj.world_vertices(pose),
+            world_verts,
             obj.triangles,
             camera_pose,
             intrinsics,

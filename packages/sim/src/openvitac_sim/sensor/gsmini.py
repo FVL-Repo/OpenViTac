@@ -387,6 +387,8 @@ class TactileSensorVisual:
         self,
         poses: Mapping[str, NDArray[np.floating[Any]]],
         camera_pose: NDArray[np.floating[Any]],
+        *,
+        live_vertices: Mapping[str, NDArray[np.floating[Any]]] | None = None,
     ) -> FloatArray:
         """Nearest declared-object depth through this pad's camera, metres.
 
@@ -400,6 +402,7 @@ class TactileSensorVisual:
             self.intrinsics,
             self.image_size,
             max_depth=float(self.rest_plane_depth[self.aperture].max()),
+            live_vertices=live_vertices,
         )
 
     def height_map_mm(self, depth: FloatArray) -> FloatArray:
@@ -659,9 +662,12 @@ class GsMiniSensor:
         bodies = {BodyId(self.binding.body_name)}
         if self.finger_body is not None:
             bodies.add(BodyId(self.finger_body))
+        deformables = {handles.soft_body.id} | {
+            obj.id for obj in handles.objects if obj.deformable
+        }
         return Requires(
             bodies=frozenset(bodies),
-            deformables=frozenset({handles.soft_body.id}),
+            deformables=frozenset(deformables),
             cameras=frozenset({handles.camera}),
             objects=frozenset(obj.id for obj in handles.objects),
         )
@@ -731,13 +737,17 @@ class GsMiniSensor:
         )
         objects = []
         for obj in handles.objects:
-            vertices, object_triangles = load_usd_surface(obj.usd_path)
+            if obj.deformable:
+                vertices, object_triangles = world.object_surface(obj.id)
+            else:
+                vertices, object_triangles = load_usd_surface(obj.usd_path)
             objects.append(
                 ObjectSurface.from_mesh(
                     body=str(obj.id),
                     prim_path=obj.prim_path,
                     vertices=vertices,
                     triangles=object_triangles,
+                    deformable=obj.deformable,
                 )
             )
         visual = TactileSensorVisual.bind(
@@ -818,7 +828,16 @@ class BoundGsMiniSensor:
             obj.body: snap.pose(BodyId(obj.body)).matrix
             for obj in self.visual.objects
         }
-        depth = self.visual.object_depth(poses, camera_pose)
+        live_vertices = {
+            obj.body: snap.deformable(BodyId(obj.body)).vertices
+            for obj in self.visual.objects
+            if obj.deformable
+        }
+        depth = self.visual.object_depth(
+            poses,
+            camera_pose,
+            live_vertices=live_vertices or None,
+        )
         height_mm = self.visual.height_map_mm(depth)
         frame = self.backend.render(height_mm=height_mm)
         expected = (self.backend.image_size[1], self.backend.image_size[0], 3)

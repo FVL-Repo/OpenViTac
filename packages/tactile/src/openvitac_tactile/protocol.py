@@ -20,6 +20,8 @@ type ShmBuffer = bytearray | memoryview[Any] | NDArray[np.uint8]
 MAX_PADS = 4
 MAX_OBJECTS = 256
 MAX_PAD_VERTS = 1024
+MAX_FEM_OBJECTS = 4
+MAX_FEM_VERTS = 2048
 HEADER_SIZE = 64
 SLOTS = 2
 
@@ -74,6 +76,9 @@ STATE_SLOT_DTYPE = np.dtype(
         ("pad_valid", "u1", (MAX_PADS,)),
         ("pad_contact_min_sd_mm", "<f8", (MAX_PADS,)),
         ("pad_contact_vertices", "<i4", (MAX_PADS,)),
+        ("object_surface_vertices", "<f4", (MAX_FEM_OBJECTS, MAX_FEM_VERTS, 3)),
+        ("object_surface_n_vertices", "<i4", (MAX_FEM_OBJECTS,)),
+        ("object_surface_slot", "<i4", (MAX_OBJECTS,)),
         ("finger_seq", "<i8"),
         ("physx_step", "<i8"),
         ("timestamp_us", "<i8"),
@@ -122,6 +127,17 @@ class TactileState:
     pad_contact_vertices: NDArray[np.int32] = field(
         default_factory=lambda: np.zeros((MAX_PADS,), dtype=np.int32)
     )
+    object_surface_vertices: NDArray[np.float32] = field(
+        default_factory=lambda: np.zeros(
+            (MAX_FEM_OBJECTS, MAX_FEM_VERTS, 3), dtype=np.float32
+        )
+    )
+    object_surface_n_vertices: NDArray[np.int32] = field(
+        default_factory=lambda: np.zeros((MAX_FEM_OBJECTS,), dtype=np.int32)
+    )
+    object_surface_slot: NDArray[np.int32] = field(
+        default_factory=lambda: np.full((MAX_OBJECTS,), -1, dtype=np.int32)
+    )
 
 
 def header(shm_buf: ShmBuffer) -> NDArray[Any]:
@@ -163,6 +179,7 @@ def _state_checksum(rec: NDArray[Any]) -> float:
         + np.nansum(rec["pad_tracking_error_mm"], dtype=np.float64)
         + np.nansum(rec["pad_contact_min_sd_mm"], dtype=np.float64)
         + np.nansum(rec["pad_contact_vertices"], dtype=np.float64)
+        + np.nansum(rec["object_surface_vertices"], dtype=np.float64)
     )
 
 
@@ -241,6 +258,9 @@ def write_state(
     rec["pad_valid"][0] = state.pad_valid.astype(np.uint8)
     rec["pad_contact_min_sd_mm"][0] = state.pad_contact_min_sd_mm
     rec["pad_contact_vertices"][0] = state.pad_contact_vertices
+    rec["object_surface_vertices"][0] = state.object_surface_vertices
+    rec["object_surface_n_vertices"][0] = state.object_surface_n_vertices
+    rec["object_surface_slot"][0] = state.object_surface_slot
     rec["finger_seq"][0] = state.finger_seq
     rec["physx_step"][0] = state.physx_step
     rec["timestamp_us"][0] = state.timestamp_us
@@ -295,6 +315,15 @@ def read_state(shm_buf: ShmBuffer, last_seq: int = 0) -> TactileState | None:
             ),
             pad_contact_vertices=np.array(
                 rec["pad_contact_vertices"][0], dtype=np.int32
+            ),
+            object_surface_vertices=np.array(
+                rec["object_surface_vertices"][0], dtype=np.float32
+            ),
+            object_surface_n_vertices=np.array(
+                rec["object_surface_n_vertices"][0], dtype=np.int32
+            ),
+            object_surface_slot=np.array(
+                rec["object_surface_slot"][0], dtype=np.int32
             ),
         )
     return None

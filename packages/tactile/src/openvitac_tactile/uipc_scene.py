@@ -29,6 +29,8 @@ from .config import JointCfg, ObjectCfg, PadCfg, TactileCfg
 from .contact_metrics import pad_object_metrics, select_contact_index
 from .protocol import (
     FORCE_KIND_CONTACT_GRADIENT,
+    MAX_FEM_OBJECTS,
+    MAX_FEM_VERTS,
     MAX_OBJECTS,
     MAX_PAD_VERTS,
     MAX_PADS,
@@ -38,6 +40,7 @@ from .protocol import (
 from .softworld import (
     ObjectHandle,
     ObjectState,
+    ObjectSurface,
     PadHandle,
     PadState,
     PadSurface,
@@ -109,6 +112,30 @@ def _published_pad_surface(
         triangles,
         max_vertices=max_vertices,
         decimation=decimation,
+    )
+
+
+def _published_fem_surface(geometry: Any, *, max_vertices: int) -> SurfaceMesh:
+    """Extract a FEM object's boundary surface without silent truncation."""
+    surface = _extract_surface(geometry)
+    positions = np.asarray(surface.positions().view(), dtype=np.float64).reshape(-1, 3)
+    triangles = np.asarray(surface.triangles().topo().view(), dtype=np.int64).reshape(
+        -1, 3
+    )
+    used_count = (
+        len(np.unique(triangles.reshape(-1)))
+        if triangles.size
+        else len(positions)
+    )
+    if used_count > max_vertices:
+        raise ValueError(
+            f"FEM object surface has {used_count} vertices > max={max_vertices}"
+        )
+    return published_surface(
+        positions,
+        triangles,
+        max_vertices=max_vertices,
+        decimation=1,
     )
 
 
@@ -227,6 +254,8 @@ class _Object:
     rest_T: NDArray[np.float64]
     local_min: NDArray[np.float64]
     local_max: NDArray[np.float64]
+    surface_slot: int = -1
+    surface_triangles: NDArray[np.int32] | None = None
 
 
 def _live_object_surface(obj: _Object) -> NDArray[np.float64]:
@@ -251,7 +280,13 @@ def _object_pose(obj: _Object) -> NDArray[np.float64]:
         return np.asarray(
             obj.slot.geometry().transforms().view(), dtype=np.float64
         ).reshape(-1, 4, 4)[0]
-    return _rigid_transform(obj.rest_surface, _live_object_surface(obj)) @ obj.rest_T
+    live_verts = np.asarray(
+        _published_fem_surface(
+            obj.slot.geometry(), max_vertices=MAX_FEM_VERTS
+        ).vertices,
+        dtype=np.float64,
+    )
+    return _rigid_transform(obj.rest_surface, live_verts) @ obj.rest_T
 
 
 def _rigid_transform(
@@ -321,6 +356,7 @@ class UipcScene:
     )
     _next_pad_uid: int = 0
     _next_object_uid: int = 0
+    _next_fem_slot: int = 0
     _last_state: TactileState | None = field(default=None, repr=False)
 
     @property
@@ -492,17 +528,39 @@ class UipcScene:
                 mesh = box_tet_mesh(_DEFAULT_OBJECT_SIZE, (3, 1, 6))
             geom = build_geometry(mesh)
             slot = self.scene.objects().create(cfg.name).geometries().create(geom)[0]
-            surface = _extract_surface(slot.geometry())
-            rest_surface = np.asarray(
-                surface.positions().view(), dtype=np.float64
-            ).reshape(-1, 3)
+            surface_slot = -1
+            surface_triangles: NDArray[np.int32] | None = None
+            if cfg.constitution == "fem":
+                if self._next_fem_slot >= MAX_FEM_OBJECTS:
+                    raise ValueError(
+                        f"at most {MAX_FEM_OBJECTS} FEM objects are supported per scene"
+                    )
+                published = _published_fem_surface(
+                    slot.geometry(), max_vertices=MAX_FEM_VERTS
+                )
+                rest_surface = np.asarray(published.vertices, dtype=np.float64)
+                surface_triangles = published.triangles
+                surface_slot = self._next_fem_slot
+                self._next_fem_slot += 1
+                mesh_verts = np.asarray(mesh.vertices, dtype=np.float64)
+                local_min = mesh_verts.min(axis=0).copy()
+                local_max = mesh_verts.max(axis=0).copy()
+            else:
+                surface = _extract_surface(slot.geometry())
+                rest_surface = np.asarray(
+                    surface.positions().view(), dtype=np.float64
+                ).reshape(-1, 3)
+                local_min = rest_surface.min(axis=0).copy()
+                local_max = rest_surface.max(axis=0).copy()
             obj = _Object(
                 cfg=cfg,
                 slot=slot,
                 rest_surface=rest_surface.copy(),
                 rest_T=T_obj.copy(),
-                local_min=rest_surface.min(axis=0).copy(),
-                local_max=rest_surface.max(axis=0).copy(),
+                local_min=local_min,
+                local_max=local_max,
+                surface_slot=surface_slot,
+                surface_triangles=surface_triangles,
             )
         handle = ObjectHandle(uid=self._next_object_uid, name=cfg.name, index=index)
         self._next_object_uid += 1
@@ -709,6 +767,16 @@ class UipcScene:
         self._require_object(handle)
         state = self._require_state()
         index = handle.index
+        vertices: NDArray[np.float32] | None = None
+        slot = int(state.object_surface_slot[index])
+        if slot >= 0:
+            n = int(state.object_surface_n_vertices[slot])
+            if n > 0:
+                vertices = np.array(
+                    state.object_surface_vertices[slot, :n],
+                    dtype=np.float32,
+                    copy=True,
+                )
         return ObjectState(
             handle=handle,
             seq=state.seq,
@@ -718,7 +786,34 @@ class UipcScene:
             T=np.array(state.object_T[index], dtype=np.float64, copy=True),
             pose_xyzw=np.array(state.object_pose[index], dtype=np.float64, copy=True),
             valid=bool(state.object_valid[index]),
+            vertices=vertices,
         )
+
+    def object_surfaces(self) -> dict[ObjectHandle, ObjectSurface]:
+        """Rest surface topology for every registered FEM object."""
+        out: dict[ObjectHandle, ObjectSurface] = {}
+        for handle, obj in self._object_by_handle.items():
+            if obj.surface_slot < 0 or obj.surface_triangles is None:
+                continue
+            out[handle] = ObjectSurface(
+                handle=handle,
+                slot=obj.surface_slot,
+                rest_vertices=obj.rest_surface.astype(np.float64),
+                triangles=obj.surface_triangles,
+            )
+        return out
+
+    def object_surface_data(self) -> list[dict[str, Any]]:
+        """JSON payload for worker ``reset_ack['object_surfaces']``."""
+        return [
+            {
+                "name": surface.name,
+                "slot": surface.slot,
+                "rest_vertices": surface.rest_vertices.tolist(),
+                "triangles": surface.triangles.tolist(),
+            }
+            for surface in self.object_surfaces().values()
+        ]
 
     def pad_surfaces(self) -> dict[PadHandle, PadSurface]:
         """Rest surface exactly as published in ``pad_vertices``.
@@ -804,12 +899,35 @@ class UipcScene:
         object_T = np.zeros((MAX_OBJECTS, 4, 4), dtype=np.float64)
         object_pose = np.zeros((MAX_OBJECTS, 7), dtype=np.float64)
         object_valid = np.zeros((MAX_OBJECTS,), dtype=np.bool_)
+        object_surface_vertices = np.zeros(
+            (MAX_FEM_OBJECTS, MAX_FEM_VERTS, 3), dtype=np.float32
+        )
+        object_surface_n_vertices = np.zeros((MAX_FEM_OBJECTS,), dtype=np.int32)
+        object_surface_slot = np.full((MAX_OBJECTS,), -1, dtype=np.int32)
+        fem_live_surfaces: dict[str, NDArray[np.float64]] = {}
+        fem_live_T: dict[str, NDArray[np.float64]] = {}
         built = {obj.cfg.name: obj for obj in self._objects}
         for index, obj_cfg in enumerate(self.cfg.objects[:MAX_OBJECTS]):
             obj = built.get(obj_cfg.name)
             if obj is None:
                 continue
-            T = _object_pose(obj)
+            if obj.cfg.constitution == "fem":
+                published_obj = _published_fem_surface(
+                    obj.slot.geometry(), max_vertices=MAX_FEM_VERTS
+                )
+                live_verts = np.asarray(published_obj.vertices, dtype=np.float64)
+                T = _rigid_transform(obj.rest_surface, live_verts) @ obj.rest_T
+                fem_live_surfaces[obj.cfg.name] = live_verts
+                fem_live_T[obj.cfg.name] = T
+                if obj.surface_slot >= 0:
+                    n_obj = len(published_obj.vertices)
+                    object_surface_vertices[obj.surface_slot, :n_obj] = (
+                        published_obj.vertices
+                    )
+                    object_surface_n_vertices[obj.surface_slot] = n_obj
+                    object_surface_slot[index] = obj.surface_slot
+            else:
+                T = _object_pose(obj)
             qx, qy, qz, qw = _quat_from_T(T)
             object_T[index] = T
             object_pose[index] = [*T[:3, 3], qx, qy, qz, qw]
@@ -831,11 +949,16 @@ class UipcScene:
         contact = self._contact_object
         if contact is not None:
             if contact.cfg.constitution == "fem":
-                object_points = _live_object_surface(contact)
-                contact_T = (
-                    _rigid_transform(contact.rest_surface, object_points)
-                    @ contact.rest_T
-                )
+                object_points = fem_live_surfaces.get(contact.cfg.name)
+                contact_T = fem_live_T.get(contact.cfg.name)
+                if object_points is None or contact_T is None:
+                    object_points = _published_fem_surface(
+                        contact.slot.geometry(), max_vertices=MAX_FEM_VERTS
+                    ).vertices.astype(np.float64)
+                    contact_T = (
+                        _rigid_transform(contact.rest_surface, object_points)
+                        @ contact.rest_T
+                    )
             else:
                 live_T = np.asarray(
                     contact.slot.geometry().transforms().view(),
@@ -926,6 +1049,9 @@ class UipcScene:
             pad_valid=pad_valid,
             pad_contact_min_sd_mm=pad_contact_min_sd,
             pad_contact_vertices=pad_contact_vertices,
+            object_surface_vertices=object_surface_vertices,
+            object_surface_n_vertices=object_surface_n_vertices,
+            object_surface_slot=object_surface_slot,
         )
 
     def close(self) -> None:

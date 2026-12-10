@@ -39,6 +39,7 @@ class ObjectObservation:
     name: str
     pose_xyzw: NDArray[np.float32]
     valid: bool = True
+    vertices: NDArray[np.float32] | None = None
 
 
 @dataclass(frozen=True)

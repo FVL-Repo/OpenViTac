@@ -727,6 +727,96 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             bridge.start()
 
+    def test_reset_parses_object_surfaces_and_attaches_live_vertices(self) -> None:
+        from openvitac_tactile.protocol import (
+            MAX_FEM_OBJECTS,
+            MAX_FEM_VERTS,
+            MAX_OBJECTS,
+            MAX_PAD_VERTS,
+            MAX_PADS,
+            TactileState,
+        )
+
+        obj_verts = np.array(
+            [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.01, 0.0]], dtype=np.float64
+        )
+        obj_tris = np.array([[0, 1, 2]], dtype=np.int32)
+        live_verts = np.zeros((MAX_FEM_OBJECTS, MAX_FEM_VERTS, 3), dtype=np.float32)
+        live_verts[0, :3] = obj_verts.astype(np.float32) + np.float32(0.001)
+        n_verts = np.zeros((MAX_FEM_OBJECTS,), dtype=np.int32)
+        n_verts[0] = 3
+        slots = np.full((MAX_OBJECTS,), -1, dtype=np.int32)
+        slots[0] = 0
+        state = TactileState(
+            seq=2,
+            finger_seq=1,
+            physx_step=1,
+            timestamp_us=1,
+            object_T=np.broadcast_to(np.eye(4), (MAX_OBJECTS, 4, 4)).copy(),
+            object_pose=np.zeros((MAX_OBJECTS, 7), dtype=np.float64),
+            object_valid=np.ones((MAX_OBJECTS,), dtype=bool),
+            n_objects=1,
+            pad_vertices=np.zeros((MAX_PADS, MAX_PAD_VERTS, 3), dtype=np.float32),
+            pad_n_vertices=np.zeros((MAX_PADS,), dtype=np.int32),
+            pad_contact_gradient=np.zeros((MAX_PADS, 4), dtype=np.float64),
+            pad_force=np.zeros((MAX_PADS, 3), dtype=np.float64),
+            pad_force_kind=np.ones((MAX_PADS,), dtype=np.uint8),
+            pad_tracking_error_mm=np.zeros((MAX_PADS,), dtype=np.float64),
+            pad_stale=np.zeros((MAX_PADS,), dtype=bool),
+            pad_valid=np.zeros((MAX_PADS,), dtype=bool),
+            object_surface_vertices=live_verts,
+            object_surface_n_vertices=n_verts,
+            object_surface_slot=slots,
+        )
+
+        class _FemCaptureRuntime(_CaptureRuntime):
+            def reset(self, request: dict[str, Any]) -> dict[str, Any]:
+                ack = super().reset(request)
+                ack["object_surfaces"] = [
+                    {
+                        "name": "soft_red_block",
+                        "slot": 0,
+                        "rest_vertices": obj_verts.tolist(),
+                        "triangles": obj_tris.tolist(),
+                    }
+                ]
+                return ack
+
+            def latest(self) -> TactileState:
+                return state
+
+        capture = _FemCaptureRuntime()
+        cfg = tactile_cfg_from_sensor(
+            _sensor(),
+            objects=(
+                ObjectCfg(
+                    "soft_red_block",
+                    "/World/actors/soft_red_block",
+                    constitution="fem",
+                    youngs_mpa=0.1,
+                    poisson=0.45,
+                ),
+            ),
+        )
+        bridge = TactileBridge(
+            cfg, run_id="fem_surface", runtime=cast(TactileRuntime, capture)
+        )
+        bridge.start()
+        frames = {pad.name: np.eye(4) for pad in cfg.pads}
+        bridge.reset(
+            pad_frames=frames,
+            object_poses={"soft_red_block": np.eye(4)},
+        )
+        self.assertIn("soft_red_block", bridge.object_surfaces_by_name)
+        surf = bridge.object_surfaces_by_name["soft_red_block"]
+        self.assertEqual(surf.slot, 0)
+        np.testing.assert_allclose(surf.rest_vertices, obj_verts)
+        obs = bridge.latest_observation
+        assert obs is not None
+        got_verts = obs.objects["soft_red_block"].vertices
+        assert got_verts is not None
+        np.testing.assert_allclose(got_verts, live_verts[0, :3])
+
 
 if __name__ == "__main__":
     unittest.main()

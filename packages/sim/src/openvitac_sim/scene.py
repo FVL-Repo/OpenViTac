@@ -416,6 +416,13 @@ class _SensorWorld:
         surface = bridge.pad_surface(bridge.pad_handles[str(body)])
         return surface.rest_vertices, surface.triangles
 
+    def object_surface(
+        self, body: BodyId
+    ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.int32]]:
+        bridge = self._bridge()
+        surface = bridge.object_surfaces_by_name[str(body)]
+        return surface.rest_vertices, surface.triangles
+
     def rest_camera_pose(self, body: BodyId) -> npt.NDArray[np.float64]:
         camera_local = self._camera_local.get(body)
         if camera_local is None:
@@ -586,12 +593,6 @@ class _SceneBuilder:
         for actor in spec.actors:
             if not actor.dynamic:
                 continue
-            if actor.constitution == "fem":
-                raise NotImplementedError(
-                    f"contact object {actor.prim_path!r} is FEM-deformable; the "
-                    "tactile exchange carries no live object surface, so imaging "
-                    "would silently use its rest mesh instead of its deformed one"
-                )
             for prim in owned:
                 if actor.prim_path == prim or actor.prim_path.startswith(f"{prim}/"):
                     raise RuntimeError(
@@ -607,6 +608,7 @@ class _SceneBuilder:
                     id=BodyId(name),
                     prim_path=actor.prim_path,
                     usd_path=asset(actor.usd),
+                    deformable=(actor.constitution == "fem"),
                 )
             )
         return tuple(objects)
@@ -699,6 +701,7 @@ class Scene:
         # object name -> kinematic PhysX proxy following a UIPC-authority actor
         self._uipc_proxies: dict[str, RigidObject] = {}
         self._uipc_object_handles: dict[str, ObjectHandle] = {}
+        self._uipc_fem_visuals: dict[str, GelpadVisual] = {}
         self._reset_done = False
         self._settled = False
         self._step_sink: Callable[[SceneObservation], None] | None = None
@@ -1029,6 +1032,7 @@ class Scene:
             name: self._tactile_bridge.object_handle(name)
             for name in self._uipc_proxies
         }
+        self._uipc_fem_visuals = {}
         self._bind_sensors()
         # Tactile t0 is this instant: start its own sequence at 0 so the first
         # rollout finger sample is seq/physx_step 1 rather than jumping ahead
@@ -1340,7 +1344,7 @@ class Scene:
             self._step_sink(self.read())
 
     def _sync_uipc_proxies(self) -> None:
-        """Publish UIPC object poses to their kinematic PhysX proxies."""
+        """Publish UIPC object poses and deformed FEM surfaces to PhysX proxies."""
         bridge = self._tactile_bridge
         if bridge is None or not self._uipc_proxies:
             return
@@ -1354,6 +1358,29 @@ class Scene:
                     f"UIPC object {name!r} has no valid pose for its proxy"
                 )
             sync_kinematic_proxy(proxy, obj.pose_xyzw, device=self._sim.device)
+            if (
+                name in bridge.object_surfaces_by_name
+                and obj.vertices is not None
+            ):
+                visual = self._uipc_fem_visuals.get(name)
+                if visual is None:
+                    surface = bridge.object_surfaces_by_name[name]
+                    self._uipc_fem_visuals[name] = GelpadVisual.bind(
+                        side=name,
+                        gelpad_prim_path=self._contact_object_paths[name],
+                        rest_vertices=obj.vertices,
+                        triangles=surface.triangles,
+                        stage=sim_utils.get_current_stage(),
+                        parent_world_T=obj.T,
+                    )
+                    self._visual_changed = True
+                elif (
+                    self._visual_due
+                    or not self._tactile_started
+                    or self._steps_taken == 0
+                ):
+                    visual.update(obj.vertices, parent_world_T=obj.T)
+                    self._visual_changed = True
 
     def _required_body_names(self) -> list[str]:
         """Gripper contact bodies plus every body a bound sensor requires."""
@@ -1583,17 +1610,32 @@ class Scene:
         state = self._tactile_state
         if bridge is not None and state is not None:
             for body in self._sensor_requires.deformables:
-                pad = state.pads.get(str(body))
-                if pad is None or pad.vertices is None:
-                    raise RuntimeError(
-                        f"deformable {body!r} has no live vertices this tick"
+                key = str(body)
+                pad = state.pads.get(key)
+                if pad is not None and pad.vertices is not None:
+                    surface = bridge.pad_surfaces_by_name[key]
+                    frame = bridge.pad_world_frames.get(key)
+                    deformables[body] = DeformableState(
+                        frame=Pose(frame) if frame is not None else Pose.identity(),
+                        vertices=pad.vertices,
+                        triangles=surface.triangles,
                     )
-                surface = bridge.pad_surfaces_by_name[str(body)]
-                frame = bridge.pad_world_frames.get(str(body))
-                deformables[body] = DeformableState(
-                    frame=Pose(frame) if frame is not None else Pose.identity(),
-                    vertices=pad.vertices,
-                    triangles=surface.triangles,
+                    continue
+                obj_obs = state.objects.get(key)
+                obj_surf = bridge.object_surfaces_by_name.get(key)
+                if (
+                    obj_obs is not None
+                    and obj_obs.vertices is not None
+                    and obj_surf is not None
+                ):
+                    deformables[body] = DeformableState(
+                        frame=Pose.identity(),
+                        vertices=obj_obs.vertices,
+                        triangles=obj_surf.triangles,
+                    )
+                    continue
+                raise RuntimeError(
+                    f"deformable {body!r} has no live vertices this tick"
                 )
         cameras: dict[CameraId, Pose] = {}
         for camera in self._sensor_requires.cameras:

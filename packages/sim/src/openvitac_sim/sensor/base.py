@@ -49,6 +49,7 @@ class ContactObject:
     id: BodyId
     prim_path: str
     usd_path: str
+    deformable: bool = False
 
 
 @dataclass(frozen=True)
@@ -109,6 +110,12 @@ class World(Protocol):
 
     def rest_camera_pose(self, body: BodyId) -> NDArray[Any]:
         """Rest calibration pose used to bind the sensor (not the live pose)."""
+        ...
+
+    def object_surface(
+        self, body: BodyId
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
+        """Rest world vertices and triangles for one deformable contact object."""
         ...
 
     def camera_intrinsics(self, body: BodyId) -> NDArray[Any]: ...
