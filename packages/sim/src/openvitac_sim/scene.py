@@ -1083,17 +1083,16 @@ class Scene:
         its t0 reference must be captured from the settle-end state, so these
         steps cannot advance UIPC.  ``start_tactile`` runs afterwards.
 
-        ``window=None`` is the legacy fixed-step mode: run exactly ``steps``
-        and do not evaluate a criterion.  With ``window`` set, step up to
+        ``window=None`` runs fixed-step mode for exactly ``steps`` without
+        evaluating a convergence criterion. With ``window`` set, step up to
         ``steps`` and stop once every rigid actor's pose changed by at most
         ``pos_eps`` metres and ``rot_eps`` radians over the last ``window``
-        steps.  This is a pose-delta criterion; raw velocity is deliberately
+        steps. This is a pose-delta criterion; raw velocity is deliberately
         not used because PhysX contact jitter does not decay to zero.
 
-        ``steps=0`` is the legacy no-settle path.  The sink is suppressed for
-        settle steps and the episode clock is reset afterwards, so the first
-        rollout frame is timestamped 0.  The monotonic physics counter is not
-        reset, so tactile finger/state sequences never regress.
+        ``steps=0`` skips settle steps while still resetting the episode clock
+        for rollout frame 0. The monotonic physics counter is not reset so
+        tactile finger/state sequences never regress.
         """
         if not self._reset_done:
             raise RuntimeError("Scene.settle() requires Scene.reset() first")

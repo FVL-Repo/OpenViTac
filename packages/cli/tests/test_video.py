@@ -12,6 +12,7 @@ import numpy as np
 
 from openvitac_cli import video
 from openvitac_data import (
+    SCHEMA_VERSION,
     ActionSpec,
     CameraMeta,
     EpisodeExtra,
@@ -25,7 +26,7 @@ _IMAGE = np.zeros((3, 4, 3), dtype=np.uint8)
 
 def _meta() -> EpisodeMeta[EpisodeExtra]:
     return EpisodeMeta(
-        schema_version=3,
+        schema_version=SCHEMA_VERSION,
         task_id="test",
         sim_dt=8333,
         joint_names=("j0",),
@@ -35,8 +36,6 @@ def _meta() -> EpisodeMeta[EpisodeExtra]:
                 prim_path="/World/Camera",
                 width=4,
                 height=3,
-                pos=(0.0, 0.0, 0.0),
-                rot=(0.0, 0.0, 0.0, 1.0),
             ),
         ),
         action=ActionSpec("abs_joint_pos", ("j0",)),
@@ -46,13 +45,18 @@ def _meta() -> EpisodeMeta[EpisodeExtra]:
 
 def _write_episode(path: Path, timestamps: list[int]) -> None:
     with Hdf5EpisodeWriter(path, _meta()) as writer:
-        for timestamp in timestamps:
+        for index, timestamp in enumerate(timestamps):
             writer.append(
                 Frame(
                     images={"head": _IMAGE},
                     joint_pos=np.zeros(1, dtype=np.float32),
                     joint_vel=np.zeros(1, dtype=np.float32),
                     action=np.zeros(1, dtype=np.float32),
+                    state=np.zeros(8, dtype=np.float32),
+                    ee_pose=np.array(
+                        [0.4, 0.0, 0.2, 1.0, 0.0, 0.0, 0.0], dtype=np.float32
+                    ),
+                    step=index * 2,
                     timestamp_us=timestamp,
                 )
             )

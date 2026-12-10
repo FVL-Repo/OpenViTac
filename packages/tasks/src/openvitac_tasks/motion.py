@@ -1,17 +1,8 @@
 """Minimal per-tick motion helpers shared by the task state machines.
 
-The old blocking ``move_ee_to(pos, quat, steps=N)`` is re-expressed as N control
-ticks: each tick commands the linear interpolation from the pose captured when
-the move started.  Tasks run a second ``Move`` with the same goal and their
-settle tick count to reproduce the legacy re-command that let the servo settle.
-A ``Hold`` is a fixed-tick hold of the current command with a new gripper
-target.  These are motion primitives only: each task keeps its own explicit
-phase machine and no registry or policy engine lives here.
-
-Every grasp point here is a *tool-center* point, and every gripper command is
-derived from the tool contract the robot asset declares
-(``openvitac_spec.ToolGeometry``), so no helper in this module carries a
-gripper model's numbers.
+Moves execute as linear interpolation over ``drive_ticks`` followed by
+``settle_ticks`` re-commands at the target pose. Grasp points are expressed at
+``tool_center`` and gripper commands are derived from ``openvitac_spec.ToolGeometry``.
 """
 
 from __future__ import annotations
@@ -199,7 +190,7 @@ def _lerp_quat(a: Quat, b: Quat, alpha: float) -> Quat:
 
 @dataclass(frozen=True)
 class Move:
-    """The ticks of one legacy move: ``drive_ticks`` then ``settle_ticks``."""
+    """One interpolated move: ``drive_ticks`` then ``settle_ticks``."""
 
     goal_pos: Vec3
     goal_quat: Quat

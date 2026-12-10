@@ -2,20 +2,21 @@
 
 from __future__ import annotations
 
-import logging
 import math
 import unittest
 from pathlib import Path
 from typing import Any, cast
+
+from _fake_world import FakeWorld, Pose3D, QuatXYZW, drive_policy
 
 from openvitac_spec import (
     FRANKA_ROBOTIQ_XENSE,
     ToolGeometry,
     read_tool_geometry,
 )
-from openvitac_tasks import Action, TaskContext, context_for
+from openvitac_tasks import Action, context_for
 from openvitac_tasks.motion import pad_close_q, tool_center
-from openvitac_tasks.steps import MoveToolTo
+from openvitac_tasks.steps import Command, MoveToolTo
 from openvitac_tasks.tasks.gear_assembly import (
     _BLUE_GEAR,
     _GRASP_HEIGHT,
@@ -41,170 +42,77 @@ _TOOL: ToolGeometry = read_tool_geometry(
 _CLOSE_Q = pad_close_q(
     _TOOL, cast(float, _RED_GEAR.span_m), overtravel=_GRASP_OVERTRAVEL
 )
+_OPEN_Q = FRANKA_ROBOTIQ_XENSE.gripper.open_value
 
 
-class _Gripper:
-    open_qpos = FRANKA_ROBOTIQ_XENSE.gripper.open_value
-    close_qpos = FRANKA_ROBOTIQ_XENSE.gripper.close_value
+def _quat_yaw(quat: QuatXYZW) -> float:
+    return math.atan2(
+        2.0 * (quat[0] * quat[1] + quat[2] * quat[3]),
+        1.0 - 2.0 * (quat[1] * quat[1] + quat[2] * quat[2]),
+    )
 
-    def __init__(self, world: _World) -> None:
-        self._world = world
-        self._qpos = self.open_qpos
 
-    def set_target(self, qpos: float) -> None:
-        world = self._world
-        if abs(qpos - self.open_qpos) < 1e-12:
-            if abs(self._qpos - self.open_qpos) > 1e-12:
+def _make_world(seed: int = 0) -> FakeWorld:
+    randomization = GearAssembly.setup(seed)
+    red_init = randomization.actor_poses[_RED_GEAR.prim_path]
+
+    def on_gripper(world: FakeWorld, qpos: float, prev: float) -> None:
+        if abs(qpos - _OPEN_Q) < 1e-12:
+            if abs(prev - _OPEN_Q) > 1e-12:
                 world.events.append(("open", 1))
                 world.holding = False
-        elif abs(qpos - _CLOSE_Q) < 1e-12 and abs(self._qpos - qpos) > 1e-12:
+        elif abs(qpos - _CLOSE_Q) < 1e-12 and abs(prev - qpos) > 1e-12:
             world.events.append(("close", qpos))
             world.holding = True
-        self._qpos = qpos
+            world.extra["grasp_hand_quat"] = world.quat
 
-    def joint_pos(self) -> float:
-        return self._qpos
-
-
-class _Arm:
-    def joint_pos(self) -> Any:
-        return None
-
-    def gripper_contact(self, *, force_threshold: float = 1.0) -> tuple[bool, bool]:
-        return (False, False)
-
-    def __init__(self, world: _World) -> None:
-        self._world = world
-
-    @property
-    def gripper(self) -> _Gripper:
-        return self._world._gripper
-
-    @property
-    def tool(self) -> ToolGeometry:
-        return _TOOL
-
-    def ee_pose(
-        self,
-    ) -> tuple[tuple[float, float, float], tuple[float, float, float, float]]:
-        return self._world.ee, self._world.quat
-
-    def set_ee_target(
-        self,
-        pos: tuple[float, float, float],
-        quat: tuple[float, float, float, float],
-    ) -> None:
-        world = self._world
-        world.ee = pos
-        world.quat = quat
-        world.events.append(("move", pos, quat))
-        if world.holding:
-            pad_x, pad_y, pad_z = tool_center(pos, quat, _TOOL)
-            yaw_delta = math.atan2(
-                2.0 * (quat[0] * quat[1] + quat[2] * quat[3]),
-                1.0 - 2.0 * (quat[1] * quat[1] + quat[2] * quat[2]),
-            ) - math.atan2(
-                2.0
-                * (
-                    world.grasp_hand_quat[0] * world.grasp_hand_quat[1]
-                    + world.grasp_hand_quat[2] * world.grasp_hand_quat[3]
-                ),
-                1.0
-                - 2.0
-                * (
-                    world.grasp_hand_quat[1] * world.grasp_hand_quat[1]
-                    + world.grasp_hand_quat[2] * world.grasp_hand_quat[2]
-                ),
+    def on_move(world: FakeWorld, pos: Pose3D, quat: QuatXYZW) -> None:
+        if not world.holding:
+            return
+        grasp_quat = cast(
+            QuatXYZW, world.extra.get("grasp_hand_quat", (1.0, 0.0, 0.0, 0.0))
+        )
+        pad_x, pad_y, pad_z = tool_center(pos, quat, _TOOL)
+        yaw_delta = _quat_yaw(quat) - _quat_yaw(grasp_quat)
+        red_q = (0.0, 0.0, math.sin(0.5 * yaw_delta), math.cos(0.5 * yaw_delta))
+        world.poses[_RED_GEAR.prim_path] = (
+            (pad_x, pad_y, pad_z - _GRASP_HEIGHT),
+            red_q,
+        )
+        if (
+            math.hypot(
+                pad_x - _RED_GEAR_ASSEMBLY_POS[0],
+                pad_y - _RED_GEAR_ASSEMBLY_POS[1],
             )
-            red_q = (0.0, 0.0, math.sin(0.5 * yaw_delta), math.cos(0.5 * yaw_delta))
-            world.red_pose = ((pad_x, pad_y, pad_z - _GRASP_HEIGHT), red_q)
-            if (
-                math.hypot(
-                    pad_x - _RED_GEAR_ASSEMBLY_POS[0],
-                    pad_y - _RED_GEAR_ASSEMBLY_POS[1],
-                )
-                < 0.015
-                and abs(pad_z - _GRASP_HEIGHT - _RED_GEAR_ASSEMBLY_POS[2]) < 0.01
-            ):
-                blue_q = (
-                    0.0,
-                    0.0,
-                    math.sin(-0.5 * yaw_delta),
-                    math.cos(-0.5 * yaw_delta),
-                )
-                world.blue_pose = (world.blue_pose[0], blue_q)
+            < 0.015
+            and abs(pad_z - _GRASP_HEIGHT - _RED_GEAR_ASSEMBLY_POS[2]) < 0.01
+        ):
+            blue_q = (
+                0.0,
+                0.0,
+                math.sin(-0.5 * yaw_delta),
+                math.cos(-0.5 * yaw_delta),
+            )
+            world.poses[_BLUE_GEAR.prim_path] = (
+                world.poses[_BLUE_GEAR.prim_path][0],
+                blue_q,
+            )
 
-
-class _World:
-    @property
-    def logger(self) -> logging.LoggerAdapter[logging.Logger]:
-        return logging.LoggerAdapter(logging.getLogger(__name__))
-
-    def __init__(self, seed: int = 0) -> None:
-        randomization = GearAssembly.setup(seed)
-        red_init = randomization.actor_poses[_RED_GEAR.prim_path]
-        self.red_pose = (red_init.position, red_init.quaternion_xyzw)
-        self.blue_pose = (_BLUE_GEAR.pos, _BLUE_GEAR.rot)
-        self.params = {k: str(v) for k, v in randomization.metadata.items()}
-        self.ee = (0.45, 0.0, 0.35)
-        self.quat = (1.0, 0.0, 0.0, 0.0)
-        self.grasp_hand_quat = (1.0, 0.0, 0.0, 0.0)
-        self.holding = False
-        self.steps = 0
-        self.events: list[tuple[Any, ...]] = []
-        self._gripper = _Gripper(self)
-        self._arm = _Arm(self)
-
-    def apply(self, action: Action) -> None:
-        was_holding = self.holding
-        self.arm.set_ee_target(action.ee_pos, action.ee_quat)
-        self._gripper.set_target(action.gripper_qpos)
-        if not was_holding and self.holding:
-            self.grasp_hand_quat = action.ee_quat
-        self.steps += 1
-
-    @property
-    def arm(self) -> _Arm:
-        return self._arm
-
-    def expert_param(self, name: str) -> str:
-        return self.params[name]
-
-    def object_pose(
-        self, prim_name: str
-    ) -> tuple[tuple[float, float, float], tuple[float, float, float, float]]:
-        leaf = prim_name.rsplit("/", 1)[-1]
-        if leaf == "red_gear":
-            return self.red_pose
-        if leaf == "blue_gear":
-            return self.blue_pose
-        raise KeyError(prim_name)
-
-
-def _policy() -> _GearPolicy:
-    policy = GearAssembly.expert(GearAssembly)
-    assert isinstance(policy, _GearPolicy)
-    return policy
-
-
-def _ctx(world: _World) -> TaskContext:
-    return context_for(cast(Any, world), GearAssembly)
-
-
-def _run(world: _World) -> tuple[_GearPolicy, list[str]]:
-    policy = _policy()
-    phases: list[str] = []
-    verdicts = GearAssembly.success(_ctx(world))
-    while True:
-        action = policy.step(world)
-        if action is None:
-            return policy, phases
-        assert policy.steps is not None
-        current = policy.steps.current
-        assert current is not None
-        phases.append(type(current).__name__)
-        world.apply(action)
-        next(verdicts)
+    return FakeWorld(
+        poses={
+            _RED_GEAR.prim_path: (red_init.position, red_init.quaternion_xyzw),
+            _BLUE_GEAR.prim_path: (_BLUE_GEAR.pos, _BLUE_GEAR.rot),
+        },
+        params={k: str(v) for k, v in randomization.metadata.items()},
+        tool=_TOOL,
+        open_qpos=_OPEN_Q,
+        close_qpos=FRANKA_ROBOTIQ_XENSE.gripper.close_value,
+        init_qpos=_OPEN_Q,
+        ee_pos=(0.45, 0.0, 0.35),
+        ee_quat=(1.0, 0.0, 0.0, 0.0),
+        on_gripper=on_gripper,
+        on_move=on_move,
+    )
 
 
 class GearAssemblyTests(unittest.TestCase):
@@ -219,13 +127,16 @@ class GearAssemblyTests(unittest.TestCase):
             rand = GearAssembly.setup(seed)
             pos = rand.actor_poses[_RED_GEAR.prim_path].position
             seen_positions.add(pos)
-            self.assertLessEqual(abs(pos[0] - _RED_GEAR_PICK_POS[0]), _PICK_XY_NOISE)
-            self.assertLessEqual(abs(pos[1] - _RED_GEAR_PICK_POS[1]), _PICK_XY_NOISE)
+            self.assertLessEqual(
+                abs(pos[0] - _RED_GEAR_PICK_POS[0]), _PICK_XY_NOISE
+            )
+            self.assertLessEqual(
+                abs(pos[1] - _RED_GEAR_PICK_POS[1]), _PICK_XY_NOISE
+            )
             self.assertEqual(pos[2], _RED_GEAR_PICK_POS[2])
         self.assertGreater(len(seen_positions), 1)
 
     def test_grasp_clears_gear_teeth_and_aligns_robotiq(self) -> None:
-        # Teeth disk top is at 10 mm; pad lower edge must clear 10 mm.
         pad_bottom = _GRASP_HEIGHT - 0.5 * _TOOL.pad_extent[2]
         self.assertGreater(pad_bottom, 0.010)
         self.assertAlmostEqual(_TOOL.pad_gap(_CLOSE_Q), 0.028, places=6)
@@ -236,14 +147,13 @@ class GearAssemblyTests(unittest.TestCase):
         self.assertEqual(_BLUE_GEAR.tactile_mesh, "gear_assembly/gear_tet.npz")
 
     def test_turn_tool_rotates_around_world_z_with_fixed_tool_center(self) -> None:
-        world = _World(0)
-        ctx = _ctx(world)
+        world = _make_world(0)
+        ctx = context_for(cast(Any, world), GearAssembly)
         target = (_RED_GEAR_ASSEMBLY_POS[0], _RED_GEAR_ASSEMBLY_POS[1], 0.036)
         start_quat = (1.0, 0.0, 0.0, 0.0)
         turn = _TurnTool(target, start_quat, _TURN_RAD, ticks=10, settle_ticks=4)
-        cmd = GearAssembly.expert(GearAssembly).step(world)
+        cmd = GearAssembly.expert(GearAssembly).step(cast(Any, world))
         assert cmd is not None
-        from openvitac_tasks.steps import Command
 
         cur_cmd = Command(cmd.ee_pos, cmd.ee_quat, _CLOSE_Q)
         actions: list[Action] = []
@@ -264,12 +174,10 @@ class GearAssemblyTests(unittest.TestCase):
             self.assertAlmostEqual(got, want, places=10)
 
     def test_success_predicate_checks_opposite_rotation_and_seating(self) -> None:
-        world = _World(0)
-        verdicts = GearAssembly.success(_ctx(world))
-        # First tick captures baselines -> False
+        world = _make_world(0)
+        verdicts = GearAssembly.success(context_for(cast(Any, world), GearAssembly))
         self.assertFalse(next(verdicts))
 
-        world.red_pose = (_RED_GEAR_ASSEMBLY_POS, (0.0, 0.0, 0.0, 1.0))
         q_pos = (
             0.0,
             0.0,
@@ -283,17 +191,14 @@ class GearAssemblyTests(unittest.TestCase):
             math.cos(math.radians(-35) / 2),
         )
 
-        # Same direction -> False
-        world.red_pose = (_RED_GEAR_ASSEMBLY_POS, q_pos)
-        world.blue_pose = (_BLUE_GEAR.pos, q_pos)
+        world.poses[_RED_GEAR.prim_path] = (_RED_GEAR_ASSEMBLY_POS, q_pos)
+        world.poses[_BLUE_GEAR.prim_path] = (_BLUE_GEAR.pos, q_pos)
         self.assertFalse(next(verdicts))
 
-        # Opposite >= 30 deg, seated -> True
-        world.blue_pose = (_BLUE_GEAR.pos, q_neg)
+        world.poses[_BLUE_GEAR.prim_path] = (_BLUE_GEAR.pos, q_neg)
         self.assertTrue(next(verdicts))
 
-        # Displaced red gear -> False
-        world.red_pose = (
+        world.poses[_RED_GEAR.prim_path] = (
             (
                 _RED_GEAR_ASSEMBLY_POS[0] + 0.02,
                 _RED_GEAR_ASSEMBLY_POS[1],
@@ -304,8 +209,9 @@ class GearAssemblyTests(unittest.TestCase):
         self.assertFalse(next(verdicts))
 
     def test_expert_picks_inserts_turns_and_releases(self) -> None:
-        world = _World(0)
-        policy, phases = _run(world)
+        world = _make_world(0)
+        policy, phases, _ = drive_policy(GearAssembly, world)
+        assert isinstance(policy, _GearPolicy)
         self.assertIn("CloseTo", phases)
         self.assertIn("_TurnTool", phases)
         self.assertIn("OpenGripper", phases)
@@ -315,10 +221,11 @@ class GearAssemblyTests(unittest.TestCase):
         self.assertIsInstance(tuple(policy.steps)[-1], MoveToolTo)
         self.assertEqual(policy.steps.index, len(policy.steps))
         self.assertFalse(world.holding)
+        red_pos = world.poses[_RED_GEAR.prim_path][0]
         self.assertLess(
             math.hypot(
-                world.red_pose[0][0] - _RED_GEAR_ASSEMBLY_POS[0],
-                world.red_pose[0][1] - _RED_GEAR_ASSEMBLY_POS[1],
+                red_pos[0] - _RED_GEAR_ASSEMBLY_POS[0],
+                red_pos[1] - _RED_GEAR_ASSEMBLY_POS[1],
             ),
             1e-4,
         )

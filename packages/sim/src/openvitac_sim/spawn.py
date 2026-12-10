@@ -179,8 +179,8 @@ def spawn_static(
     Some prop USDs author a *dynamic* ``RigidBodyAPI`` (``kinematicEnabled=0``);
     spawned as-is such a "static" fixture falls under gravity and carries every actor
     resting on it down through the world. Pin any authored rigid body kinematic so
-    fixtures stay put; props with no rigid body are unaffected (the legacy writer
-    touches only prims that already carry the schema).
+    fixtures stay put; props with no rigid body are unaffected (only prims that
+    already carry the schema are updated).
     """
     sim_utils.spawn_from_usd(
         prim_path,

@@ -178,9 +178,9 @@ root attrs: schema_version=2, task_id, sim_dt, seed, instruction, outcome, image
 PYTHONPATH=. uv run openvitac eval insert_USB \
   --policy examples.policies.custom_policy:HoldPosePolicy --episodes 3
 
-# Evaluate an OpenVTLA WebSocket policy server
+# Evaluate an OpenVTLA WebSocket policy server (`run.py serve` returns abs joint targets)
 uv run openvitac eval insert_USB --policy ws://127.0.0.1:8000 \
-  --control-mode relative_joint --open-loop-horizon 8 --action-repeat 2 \
+  --control-mode abs_joint --open-loop-horizon 8 --action-repeat 2 \
   --tactile-history-frames 4 --tactile-history-stride 2 --episodes 10
 ```
 

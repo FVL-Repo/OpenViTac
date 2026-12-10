@@ -1,16 +1,15 @@
-"""insert_USB calibration and policy tests (no Isaac)."""
-
+"""insert_USB randomization, calibration, policy, and success tests (no Isaac)."""
 
 from __future__ import annotations
 
 import inspect
-import logging
 import unittest
 from typing import Any, cast
 
+from _fake_world import FakeWorld, Pose3D, QuatXYZW
 from _tool import gsmini_tool
 
-from openvitac_tasks import Action, InsertUsb, context_for
+from openvitac_tasks import TASKS, Action, InsertUsb, context_for
 from openvitac_tasks.motion import pad_close_q, tool_center
 from openvitac_tasks.steps import CloseTo, OpenGripper
 from openvitac_tasks.tasks.insert_USB import (
@@ -21,6 +20,7 @@ from openvitac_tasks.tasks.insert_USB import (
     _INSERT_Z,
     _LIFT_HEIGHT,
     _SLOT_HEIGHT,
+    _START_SUPPORT_BOXES,
     _USB,
     _grasp_target,
     _UsbPolicy,
@@ -30,8 +30,6 @@ _TOOL = gsmini_tool()
 
 _USB_START = (0.4, 0.0, 0.0085)
 _SLOT = (0.52, 0.0, 0.002)
-# The two actors the fake world answers for, by the full prim path an Actor
-# handle sends.
 _USB_PATH = "/World/actors/usb"
 _SLOT_PATH = "/World/actors/slot"
 _PHASE_ORDER = (
@@ -47,7 +45,6 @@ _PHASE_ORDER = (
     "OPEN",
     "RETRACT",
 )
-# The step behind each phase: every phase is a move except the two jaw waits.
 _PHASE_KINDS = (
     "_UsbMove",
     "_UsbMove",
@@ -61,9 +58,109 @@ _PHASE_KINDS = (
     "OpenGripper",
     "_UsbMove",
 )
+_FACE_DOWN = (1.0, 0.0, 0.0, 0.0)
 
 
-_FACE_DOWN = (1.0, 0.0, 0.0, 0.0)  # 180 deg about x: the hand's +z points down
+def _make_world() -> FakeWorld:
+    def on_gripper(world: FakeWorld, qpos: float, _prev: float) -> None:
+        if abs(qpos) < 1e-12:
+            world.holding = True
+        elif abs(qpos - 0.039) < 1e-12:
+            world.holding = False
+
+    def on_move(world: FakeWorld, pos: Pose3D, _quat: QuatXYZW) -> None:
+        if world.holding:
+            (ux, uy, uz), uq = world.poses[_USB_PATH]
+            world.poses[_USB_PATH] = (
+                (
+                    ux + pos[0] - world.prev_ee[0],
+                    uy + pos[1] - world.prev_ee[1],
+                    uz + pos[2] - world.prev_ee[2],
+                ),
+                uq,
+            )
+
+    return FakeWorld(
+        poses={
+            _USB_PATH: (_USB_START, (0.0, 0.0, 0.0, 1.0)),
+            _SLOT_PATH: (_SLOT, (0.0, 0.0, 0.0, 1.0)),
+        },
+        tool=_TOOL,
+        open_qpos=0.039,
+        close_qpos=0.0,
+        init_qpos=0.02,
+        ee_pos=(0.4, 0.0, 0.25),
+        ee_quat=(0.0, 0.0, 0.0, 1.0),
+        on_gripper=on_gripper,
+        on_move=on_move,
+    )
+
+
+class InsertUsbRandomizationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.task = TASKS["insert_USB"]
+        self.actors = {actor.prim_path: actor for actor in self.task.actors}
+
+    def test_start_and_target_slots_are_static_fixtures(self) -> None:
+        self.assertFalse(self.actors["/World/actors/slot"].dynamic)
+        self.assertFalse(self.actors["/World/actors/start_slot"].dynamic)
+
+    def test_usb_starts_with_clearance_above_start_support(self) -> None:
+        start_z = self.actors["/World/actors/start_slot"].pos[2]
+        bottom_center, bottom_half = _START_SUPPORT_BOXES[-1]
+        support_top = start_z + bottom_center[2] + bottom_half[2]
+        usb_tip = self.actors["/World/actors/usb"].pos[2]
+        self.assertGreaterEqual(usb_tip - support_top, 0.001)
+
+    def test_seed_is_deterministic_and_instruction_is_preserved(self) -> None:
+        first = self.task.setup(7)
+        second = self.task.setup(7)
+        self.assertEqual(first, second)
+        self.assertEqual(first.seed, 7)
+        self.assertEqual(first.instruction, self.task.instruction)
+        self.assertNotEqual(first.actor_poses, self.task.setup(8).actor_poses)
+
+    def test_slot_xy_bounds_and_nominal_z_quat(self) -> None:
+        dr = self.task.setup(0)
+        for leaf in ("start_slot", "slot"):
+            path = f"/World/actors/{leaf}"
+            pose = dr.actor_poses[path]
+            nominal = self.actors[path]
+            self.assertGreaterEqual(pose.position[0], nominal.pos[0] - 0.030)
+            self.assertLessEqual(pose.position[0], nominal.pos[0] + 0.030)
+            self.assertGreaterEqual(pose.position[1], nominal.pos[1] - 0.030)
+            self.assertLessEqual(pose.position[1], nominal.pos[1] + 0.030)
+            self.assertEqual(pose.position[2], nominal.pos[2])
+            self.assertEqual(pose.quaternion_xyzw, nominal.rot)
+
+    def test_usb_follows_start_slot_without_independent_sampling(self) -> None:
+        dr = self.task.setup(3)
+        start = dr.actor_poses["/World/actors/start_slot"]
+        usb = dr.actor_poses["/World/actors/usb"]
+        nominal_start = self.actors["/World/actors/start_slot"]
+        nominal_usb = self.actors["/World/actors/usb"]
+        self.assertAlmostEqual(
+            usb.position[0] - start.position[0],
+            nominal_usb.pos[0] - nominal_start.pos[0],
+        )
+        self.assertAlmostEqual(
+            usb.position[1] - start.position[1],
+            nominal_usb.pos[1] - nominal_start.pos[1],
+        )
+        self.assertEqual(usb.position[2], nominal_usb.pos[2])
+        self.assertEqual(usb.quaternion_xyzw, nominal_usb.rot)
+
+    def test_metadata_is_flat_and_contains_actor_pose(self) -> None:
+        dr = self.task.setup(1)
+        meta = dr.to_metadata()
+        self.assertEqual(dr.expert_params, {})
+        self.assertEqual(meta["dr.version"], "insert_USB.scene_pose.v1")
+        self.assertAlmostEqual(float(meta["dr.slot_xy_half_m"]), 0.030)
+        self.assertIn("actor.start_slot.pos_x", meta)
+        self.assertIn("actor.start_slot.quat_w", meta)
+        self.assertTrue(
+            all(isinstance(value, (float, str)) for value in meta.values())
+        )
 
 
 class InsertUsbGraspTargetTests(unittest.TestCase):
@@ -85,92 +182,16 @@ class InsertUsbGraspTargetTests(unittest.TestCase):
         self.assertAlmostEqual(lifted[1], base[1], places=12)
 
 
-class _FakeGripper:
-    open_qpos = 0.039
-    close_qpos = 0.0
-
-    def __init__(self, world: _FakeWorld) -> None:
-        self._world = world
-        self.qpos = 0.02
-
-    def joint_pos(self) -> float:
-        return self.qpos
-
-    def set_target(self, qpos: float) -> None:
-        self.qpos = qpos
-        if qpos == self.close_qpos:
-            self._world.holding = True
-        elif qpos == self.open_qpos:
-            self._world.holding = False
-
-
-class _FakeArm:
-
-    def joint_pos(self) -> Any:
-        return None
-
-    def gripper_contact(self, *, force_threshold: float = 1.0) -> tuple[bool, bool]:
-        return (False, False)
-
-    def __init__(self, world: _FakeWorld) -> None:
-        self._world = world
-        self.gripper = _FakeGripper(world)
-        self.tool = _TOOL
-        self.pos = (0.4, 0.0, 0.25)
-        self.quat = (0.0, 0.0, 0.0, 1.0)
-
-    def ee_pose(self):
-        return self.pos, self.quat
-
-    def set_ee_target(self, pos, quat) -> None:
-        world = self._world
-        if world.holding:
-            (ux, uy, uz), uq = world.poses[_USB_PATH]
-            world.poses[_USB_PATH] = (
-                (
-                    ux + pos[0] - self.pos[0],
-                    uy + pos[1] - self.pos[1],
-                    uz + pos[2] - self.pos[2],
-                ),
-                uq,
-            )
-        self.pos = pos
-        self.quat = quat
-
-
-class _FakeWorld:
-    """Teleporting world; a grasped USB rigidly follows the hand."""
-
-    def __init__(self) -> None:
-        self.poses = {
-            _USB_PATH: (_USB_START, (0.0, 0.0, 0.0, 1.0)),
-            _SLOT_PATH: (_SLOT, (0.0, 0.0, 0.0, 1.0)),
-        }
-        self.holding = False
-        self.arm = _FakeArm(self)
-
-    @property
-    def logger(self) -> logging.LoggerAdapter[logging.Logger]:
-        return logging.LoggerAdapter(logging.getLogger(__name__))
-
-    def object_pose(self, prim_name: str) -> Any:
-        return self.poses[prim_name]
-
-    def expert_param(self, name: str) -> str:
-        raise KeyError(name)
-
-
 class InsertUsbPolicyTests(unittest.TestCase):
-    def _run(self) -> tuple[_FakeWorld, list[str], dict[str, Action], _UsbPolicy]:
-        """Drive the policy like the collector; return its phases, in order."""
+    def _run(self) -> tuple[FakeWorld, list[str], dict[str, Action], _UsbPolicy]:
         policy = InsertUsb.expert(InsertUsb)
         assert isinstance(policy, _UsbPolicy)
-        world = _FakeWorld()
+        world = _make_world()
         phases: list[str] = []
         last_action: dict[str, Action] = {}
         phase = ""
         for _ in range(4096):
-            action = policy.step(world)
+            action = policy.step(cast(Any, world))
             if action is None:
                 break
             assert policy.steps is not None
@@ -181,8 +202,7 @@ class InsertUsbPolicyTests(unittest.TestCase):
             last_action[phase] = action
             self.assertEqual(len(action.ee_pos), 3)
             self.assertEqual(len(action.ee_quat), 4)
-            world.arm.set_ee_target(action.ee_pos, action.ee_quat)
-            world.arm.gripper.set_target(action.gripper_qpos)
+            world.apply(action)
         else:
             self.fail("policy did not terminate within 4096 ticks")
         self.assertEqual(phase, "RETRACT")
@@ -196,13 +216,10 @@ class InsertUsbPolicyTests(unittest.TestCase):
         assert policy.steps is not None
         steps = tuple(policy.steps)
         self.assertEqual(tuple(type(step).__name__ for step in steps), _PHASE_KINDS)
-        # The two jaw waits are the only non-move phases.
         self.assertIsInstance(steps[2], CloseTo)
         self.assertIsInstance(steps[9], OpenGripper)
 
         grasp_z = _USB_START[2] + _GRASP_HEIGHT
-        # The machine keeps the hand pose it found at INIT; the fake arm starts
-        # with the identity quaternion.
         quat = world.arm.quat
         descend = _grasp_target(_TOOL, quat, _USB_START[0], _USB_START[1], grasp_z)
         hover = _grasp_target(
@@ -232,10 +249,8 @@ class InsertUsbPolicyTests(unittest.TestCase):
             _SLOT[2] + _SLOT_HEIGHT + _GRASP_HEIGHT,
         )
 
-        pregrasp_action = last["PREGRASP"]
-        descend_action = last["DESCEND"]
-        self.assertAlmostEqual(pregrasp_action.ee_pos[2], hover[2], places=9)
-        self.assertAlmostEqual(descend_action.ee_pos[2], descend[2], places=9)
+        self.assertAlmostEqual(last["PREGRASP"].ee_pos[2], hover[2], places=9)
+        self.assertAlmostEqual(last["DESCEND"].ee_pos[2], descend[2], places=9)
         self.assertAlmostEqual(
             last["CLOSE"].gripper_qpos,
             pad_close_q(_TOOL, cast(float, _USB.span_m), _GRASP_OVERTRAVEL),
@@ -255,20 +270,17 @@ class InsertUsbPolicyTests(unittest.TestCase):
 
     def test_done_is_sticky_and_stops_emitting(self) -> None:
         world, _, _, policy = self._run()
-        # A finished policy refuses further ticks instead of emitting one.
         with self.assertRaisesRegex(RuntimeError, "already finished"):
-            policy.step(world)
+            policy.step(cast(Any, world))
         with self.assertRaisesRegex(RuntimeError, "already finished"):
-            policy.step(world)
+            policy.step(cast(Any, world))
 
 
 class InsertUsbSuccessGeneratorTests(unittest.TestCase):
     def test_success_iterator_reads_live_world_across_ticks(self) -> None:
         self.assertTrue(inspect.isgeneratorfunction(InsertUsb.success))
-        world = _FakeWorld()
-        verdicts = InsertUsb.success(
-            context_for(cast(Any, world), InsertUsb)
-        )
+        world = _make_world()
+        verdicts = InsertUsb.success(context_for(cast(Any, world), InsertUsb))
         self.assertFalse(next(verdicts))
 
         usb_quat = world.poses[_USB_PATH][1]
@@ -276,11 +288,9 @@ class InsertUsbSuccessGeneratorTests(unittest.TestCase):
             (_SLOT[0], _SLOT[1], _SLOT[2] + _INSERT_Z),
             usb_quat,
         )
-        # Hand back over the slot at its retract height: the USB is not carried.
         world.arm.pos = (_SLOT[0], _SLOT[1], _EE_RETRACT_Z)
         self.assertTrue(next(verdicts))
 
-        # Same pose but the hand still down at the slot: not retracted.
         world.arm.pos = (_SLOT[0], _SLOT[1], _SLOT[2])
         self.assertFalse(next(verdicts))
         world.arm.pos = (_SLOT[0], _SLOT[1], _EE_RETRACT_Z)

@@ -1,17 +1,9 @@
 """The per-episode context a task's expert and success check are written against.
 
-``TaskContext`` carries the *verbs*: a task says "move the tool center here",
-"close onto that block", "wait", and never builds a step object or a settle
-count by hand.  The world stays the escape hatch (``arm``, ``tool``,
-``logger``, ``param``) for the few things a verb cannot express, and every pose
-goes through an :class:`openvitac_spec.Actor` handle, so a task names an object
-once and reads it by that name.
-
-The verbs build the step classes of :mod:`openvitac_tasks.steps` --
-``MoveToolTo``, ``MoveEeTo``, ``CloseTo``, ``OpenGripper``, ``Wait`` -- so the
-rollout is the same sequence of the same moves; what goes away is the per-task
-copy of the wrapper, the settle count and the "did the gripper release, has the
-hand withdrawn" pair of gates.
+``TaskContext`` carries the *verbs* built on :mod:`openvitac_tasks.steps`
+(``MoveToolTo``, ``MoveEeTo``, ``CloseTo``, ``OpenGripper``, ``Wait``) plus
+object pose lookup by :class:`openvitac_spec.Actor` handle and the world escape
+hatch (``arm``, ``tool``, ``logger``, ``param``).
 """
 
 from __future__ import annotations
@@ -38,10 +30,7 @@ from .steps import (
 if TYPE_CHECKING:
     from .base import Task
 
-# The re-command that follows every move, in control ticks: the interpolation
-# reaches the goal, then re-commands it from the pose actually reached so the
-# servo can converge.  One number for every task; it used to be copied into
-# each module as ``_SETTLE_TICKS``.
+# Re-command ticks after each move so the servo converges from the pose reached.
 SETTLE_TICKS = 60
 
 # The one tolerance both success gates read: how far from the fully-open target

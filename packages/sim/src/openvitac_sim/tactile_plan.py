@@ -1,9 +1,6 @@
 """Translate a pure :class:`SceneSpec` into the tactile runtime's :class:`TactileCfg`.
 
-This is the only sim-side place that decides which sensor binding becomes a pad.
-The old sensor-to-robot ``gripper_kind`` switch and the left/right derivation live
-only in the deprecated compatibility adapter; new scene specs carry explicit
-bindings, one pad per binding.
+Each declared sensor binding maps directly to one deformable UIPC pad.
 """
 
 from __future__ import annotations

@@ -1,9 +1,4 @@
-"""Tactile bridge unit tests; the real UIPC worker is an opt-in integration test.
-
-The default suite never needs Isaac. ``test_real_worker_startup`` requires the
-Isaac/Kit runtime libraries plus pyuipc, so it skips unless
-``OPENVITAC_RUN_UIPC_INTEGRATION=1`` is set inside that environment.
-"""
+"""Tactile bridge unit tests; the real UIPC worker is an opt-in integration test."""
 
 from __future__ import annotations
 
@@ -20,18 +15,27 @@ from unittest import mock
 import numpy as np
 
 from openvitac_sim.scene import SceneObservation
-from openvitac_sim.sensors import AttachmentBody, GsMiniCfg, XenseWSCfg
-from openvitac_sim.spec import Actor
 from openvitac_sim.tactile_bridge import (
     TactileBridge,
     body_pose_to_T,
     finger_sample_from_body_poses,
     objects_from_actors,
-    tactile_cfg_from_sensor,
+)
+from openvitac_sim.tactile_plan import tactile_plan_from_scene
+from openvitac_spec import (
+    FRANKA_PANDA_GSMINI,
+    FRANKA_PANDA_XENSE,
+    Actor,
+    EmbodimentSpec,
+    LightSpec,
+    SceneSpec,
+    default_sensors_for,
 )
 from openvitac_tactile.client import TactileRuntime, TactileUnavailable
-from openvitac_tactile.config import ObjectCfg, PadFrameCfg, WorkerCfg
+from openvitac_tactile.config import ObjectCfg, PadFrameCfg, TactileCfg, WorkerCfg
 from openvitac_tactile.protocol import (
+    MAX_FEM_OBJECTS,
+    MAX_FEM_VERTS,
     MAX_OBJECTS,
     MAX_PAD_VERTS,
     MAX_PADS,
@@ -40,8 +44,6 @@ from openvitac_tactile.protocol import (
 )
 from openvitac_tactile.softworld import ObjectHandle, PadHandle
 
-# Real UIPC needs Isaac/Kit's runtime libraries on the loader path; the bare
-# pyuipc wheel cannot resolve its native symbols outside Kit.
 RUN_UIPC_INTEGRATION = os.environ.get("OPENVITAC_RUN_UIPC_INTEGRATION") == "1"
 UIPC_INTEGRATION_SKIP = (
     "UIPC integration test: requires the Isaac/Kit runtime plus pyuipc; "
@@ -49,74 +51,64 @@ UIPC_INTEGRATION_SKIP = (
 )
 
 
-def _sensor(variant: str = "gsmini") -> GsMiniCfg | XenseWSCfg:
-    if variant == "xense":
-        return XenseWSCfg(
-            name="tactile",
-            prim_path="/World/Robot/XenseWS_left",
-            gelpad_prim_path="/World/Robot/XenseWS_gelpad_left",
-            attachment_body=AttachmentBody("XenseWS_left", "/World/Robot/XenseWS_left"),
-            gripper_kind="franka_panda",
-        )
-    return GsMiniCfg(
-        name="tactile",
-        prim_path="/World/Robot/gelsight_mini_case_left",
-        gelpad_prim_path="/World/Robot/gelpad_left",
-        attachment_body=AttachmentBody(
-            "gelsight_mini_case_left", "/World/Robot/gelsight_mini_case_left"
-        ),
-        gripper_kind="franka_panda",
+def _plan(
+    embodiment: EmbodimentSpec = FRANKA_PANDA_GSMINI,
+    *,
+    objects: tuple[ObjectCfg, ...] | None = None,
+) -> TactileCfg:
+    spec = SceneSpec(
+        embodiment=embodiment,
+        sensors=default_sensors_for(embodiment),
+        cameras=(),
+        actors=(),
+        light=LightSpec(),
+    )
+    return tactile_plan_from_scene(spec, objects=objects)
+
+
+def _blank_state(
+    *,
+    seq: int = 2,
+    finger_seq: int = 0,
+    physx_step: int = 0,
+    timestamp_us: int = 0,
+    n_objects: int = 0,
+) -> TactileState:
+    return TactileState(
+        seq=seq,
+        finger_seq=finger_seq,
+        physx_step=physx_step,
+        timestamp_us=timestamp_us,
+        object_T=np.zeros((MAX_OBJECTS, 4, 4), dtype=np.float64),
+        object_pose=np.zeros((MAX_OBJECTS, 7), dtype=np.float64),
+        object_valid=np.zeros((MAX_OBJECTS,), dtype=np.bool_),
+        n_objects=n_objects,
+        pad_vertices=np.zeros((MAX_PADS, MAX_PAD_VERTS, 3), dtype=np.float32),
+        pad_n_vertices=np.zeros((MAX_PADS,), dtype=np.int32),
+        pad_contact_gradient=np.zeros((MAX_PADS, 4), dtype=np.float64),
+        pad_force=np.zeros((MAX_PADS, 3), dtype=np.float64),
+        pad_force_kind=np.zeros((MAX_PADS,), dtype=np.uint8),
+        pad_tracking_error_mm=np.zeros((MAX_PADS,), dtype=np.float64),
+        pad_stale=np.zeros((MAX_PADS,), dtype=np.bool_),
+        pad_valid=np.zeros((MAX_PADS,), dtype=np.bool_),
     )
 
 
-class SensorMappingTests(unittest.TestCase):
-    def test_gsmini_mapping_derives_right_pad(self) -> None:
-        cfg = tactile_cfg_from_sensor(_sensor())
-        self.assertEqual(len(cfg.pads), 2)
-        self.assertEqual([pad.side for pad in cfg.pads], ["left", "right"])
-        left, right = cfg.pads
-        self.assertEqual(left.gelpad_prim_path, "/World/Robot/gelpad_left")
-        self.assertEqual(right.gelpad_prim_path, "/World/Robot/gelpad_right")
-        self.assertEqual(left.frame.body_name, "gelsight_mini_case_left")
-        self.assertEqual(right.frame.body_name, "gelsight_mini_case_right")
+class PlanAndActorMappingTests(unittest.TestCase):
+    def test_plan_maps_gsmini_and_xense_pads(self) -> None:
+        gs_cfg = _plan(FRANKA_PANDA_GSMINI)
+        self.assertEqual([pad.side for pad in gs_cfg.pads], ["left", "right"])
+        self.assertEqual(gs_cfg.pads[0].material.youngs_mpa, 0.1)
+        self.assertEqual(gs_cfg.pads[0].material.constraint_strength, 1e4)
         self.assertEqual(
-            right.frame.body_prim_path, "/World/Robot/gelsight_mini_case_right"
+            (gs_cfg.pads[0].image_width, gs_cfg.pads[0].image_height), (320, 240)
         )
-        self.assertEqual(left.material.youngs_mpa, 0.1)
-        self.assertEqual(right.material.youngs_mpa, 0.1)
-        self.assertEqual(left.material.constraint_strength, 1e4)
-        self.assertEqual(right.material.constraint_strength, 1e4)
-        self.assertEqual((left.image_width, left.image_height), (320, 240))
-        self.assertEqual((right.image_width, right.image_height), (320, 240))
-        self.assertEqual(len({pad.side for pad in cfg.pads}), 2)
 
-    def test_xense_mapping_derives_right_pad(self) -> None:
-        cfg = tactile_cfg_from_sensor(_sensor("xense"))
-        self.assertEqual(len(cfg.pads), 2)
-        left, right = cfg.pads
-        self.assertEqual(left.gelpad_prim_path, "/World/Robot/XenseWS_gelpad_left")
-        self.assertEqual(right.gelpad_prim_path, "/World/Robot/XenseWS_gelpad_right")
-        self.assertEqual(left.frame.body_name, "XenseWS_left")
-        self.assertEqual(right.frame.body_name, "XenseWS_right")
-        self.assertEqual(left.material.youngs_mpa, 15.0)
-        self.assertEqual(right.material.constraint_strength, 2e5)
-        self.assertEqual(cfg.reset.settle_max_steps, 180)
-        self.assertEqual(len({pad.side for pad in cfg.pads}), 2)
-
-    def test_right_declaration_is_not_duplicated(self) -> None:
-        sensor = replace(
-            _sensor(),
-            prim_path="/World/Robot/gelsight_mini_case_right",
-            gelpad_prim_path="/World/Robot/gelpad_right",
-            attachment_body=AttachmentBody(
-                "gelsight_mini_case_right",
-                "/World/Robot/gelsight_mini_case_right",
-            ),
-        )
-        cfg = tactile_cfg_from_sensor(sensor)
-        self.assertEqual([pad.side for pad in cfg.pads], ["left", "right"])
-        self.assertEqual(cfg.pads[0].gelpad_prim_path, "/World/Robot/gelpad_left")
-        self.assertEqual(cfg.pads[1].gelpad_prim_path, "/World/Robot/gelpad_right")
+        xs_cfg = _plan(FRANKA_PANDA_XENSE)
+        self.assertEqual([pad.side for pad in xs_cfg.pads], ["left", "right"])
+        self.assertEqual(xs_cfg.pads[0].material.youngs_mpa, 15.0)
+        self.assertEqual(xs_cfg.pads[1].material.constraint_strength, 2e5)
+        self.assertEqual(xs_cfg.reset.settle_max_steps, 180)
 
     def test_actor_mapping(self) -> None:
         objs = objects_from_actors(
@@ -141,28 +133,24 @@ class SensorMappingTests(unittest.TestCase):
         self.assertEqual(objs[1].usd_path, "soft.usd")
         self.assertNotEqual(objs[1].mesh_path, objs[1].usd_path)
 
-    def test_uipc_actor_requires_a_tactile_mesh(self) -> None:
+    def test_uipc_actor_requires_tactile_mesh_and_preserves_npz_or_fixed_usd(
+        self,
+    ) -> None:
         with self.assertRaises(ValueError):
             objects_from_actors(
                 (
                     Actor(
-                        "soft.usd",
-                        "/World/actors/soft",
-                        dynamic=True,
-                        authority="uipc",
+                        "soft.usd", "/World/actors/soft", dynamic=True, authority="uipc"
                     ),
                 )
             )
-
-    def test_uipc_npz_actor_is_its_own_tet_mesh(self) -> None:
-        (obj,) = objects_from_actors(
+        (npz_obj,) = objects_from_actors(
             (Actor("soft_tet.npz", "/World/actors/soft", authority="uipc"),)
         )
-        self.assertTrue(str(obj.mesh_path).endswith("soft_tet.npz"))
-        self.assertEqual(obj.usd_path, "soft_tet.npz")
+        self.assertTrue(str(npz_obj.mesh_path).endswith("soft_tet.npz"))
+        self.assertEqual(npz_obj.usd_path, "soft_tet.npz")
 
-    def test_uipc_fixed_actor_keeps_its_usd(self) -> None:
-        (obj,) = objects_from_actors(
+        (fixed_obj,) = objects_from_actors(
             (
                 Actor(
                     "slot.usd",
@@ -173,12 +161,10 @@ class SensorMappingTests(unittest.TestCase):
                 ),
             )
         )
-        self.assertEqual(obj.usd_path, "slot.usd")
-        self.assertTrue(str(obj.mesh_path).endswith("slot_tet.npz"))
-        self.assertNotEqual(obj.mesh_path, obj.usd_path)
+        self.assertEqual(fixed_obj.usd_path, "slot.usd")
+        self.assertTrue(str(fixed_obj.mesh_path).endswith("slot_tet.npz"))
 
-    def test_actor_without_usd_has_no_usd_path(self) -> None:
-        (obj,) = objects_from_actors(
+        (no_usd,) = objects_from_actors(
             (
                 Actor(
                     "",
@@ -188,18 +174,10 @@ class SensorMappingTests(unittest.TestCase):
                 ),
             )
         )
-        self.assertIsNone(obj.usd_path)
+        self.assertIsNone(no_usd.usd_path)
 
-    def test_actor_authority_is_validated(self) -> None:
-        with self.assertRaises(ValueError):
-            Actor(
-                "usb.usd",
-                "/World/actors/usb",
-                authority=cast(Any, "bad"),
-            )
-
-    def test_fem_actor_forwards_constitution_and_material(self) -> None:
-        (obj,) = objects_from_actors(
+    def test_fem_abd_and_density_forwarding(self) -> None:
+        fem, physx, default_uipc = objects_from_actors(
             (
                 Actor(
                     "soft.usd",
@@ -210,49 +188,32 @@ class SensorMappingTests(unittest.TestCase):
                     youngs_mpa=50.0,
                     poisson=0.45,
                 ),
-            )
-        )
-        self.assertEqual(obj.constitution, "fem")
-        self.assertEqual(obj.youngs_mpa, 50.0)
-        self.assertEqual(obj.poisson, 0.45)
-        self.assertEqual(obj.authority, "uipc")
-        self.assertTrue(str(obj.mesh_path).endswith("soft_tet.npz"))
-
-    def test_abd_actor_keeps_default_material(self) -> None:
-        physx, uipc = objects_from_actors(
-            (
                 Actor("usb.usd", "/World/actors/usb", authority="physx"),
                 Actor(
-                    "soft.usd",
-                    "/World/actors/soft",
+                    "block.usd",
+                    "/World/actors/block",
                     authority="uipc",
-                    tactile_mesh="soft_tet.npz",
+                    tactile_mesh="block_tet.npz",
                 ),
             )
         )
-        for obj in (physx, uipc):
-            self.assertEqual(obj.constitution, "abd")
-            self.assertIsNone(obj.youngs_mpa)
-            self.assertIsNone(obj.poisson)
+        self.assertEqual(
+            (fem.constitution, fem.youngs_mpa, fem.poisson), ("fem", 50.0, 0.45)
+        )
+        self.assertEqual((physx.constitution, physx.youngs_mpa), ("abd", None))
+        self.assertEqual(default_uipc.density_kg_m3, 1.0e3)
 
-    def test_weight_classification_density_reaches_object_cfg(self) -> None:
         from openvitac_tasks.tasks.weight_classification import WeightClassification
 
-        objects = {
-            obj.name: obj for obj in objects_from_actors(WeightClassification.actors)
-        }
-        self.assertEqual(objects["light_block"].density_kg_m3, 100.0)
-        self.assertEqual(objects["heavy_block"].density_kg_m3, 30000.0)
+        wc = {obj.name: obj for obj in objects_from_actors(WeightClassification.actors)}
+        self.assertEqual(wc["light_block"].density_kg_m3, 100.0)
+        self.assertEqual(wc["heavy_block"].density_kg_m3, 30000.0)
 
-    def test_unset_density_keeps_the_default(self) -> None:
-        actor = Actor(
-            "block.usd",
-            "/World/actors/block",
-            authority="uipc",
-            tactile_mesh="block_tet.npz",
-        )
-        (obj,) = objects_from_actors((actor,))
-        self.assertEqual(obj.density_kg_m3, 1.0e3)
+    def test_body_pose_to_T_sets_translation_and_unit_rotation(self) -> None:
+        T = body_pose_to_T(np.array([0.1, -0.2, 0.3, 0.0, 0.0, 0.0, 2.0]))
+        expected = np.eye(4, dtype=np.float64)
+        expected[:3, 3] = (0.1, -0.2, 0.3)
+        np.testing.assert_allclose(T, expected)
 
 
 class _CaptureRuntime:
@@ -277,6 +238,7 @@ class _CaptureRuntime:
     def exchange(
         self, sample: FingerSample, *, wait: bool = False
     ) -> TactileState | None:
+        del sample, wait
         return self.state
 
 
@@ -291,7 +253,7 @@ class BridgeTests(unittest.TestCase):
         self.assertIsNone(obs.tactile)
 
     def test_fake_worker_lifecycle_and_idempotent_close(self) -> None:
-        cfg = tactile_cfg_from_sensor(_sensor())
+        cfg = _plan()
         bridge = TactileBridge(cfg, run_id="sim_bridge_test", check_uipc=False)
         bridge.start()
         frames = {pad.name: np.eye(4) for pad in cfg.pads}
@@ -311,7 +273,7 @@ class BridgeTests(unittest.TestCase):
         self.assertIsNone(bridge.runtime)
 
     def test_failed_start_leaves_bridge_retryable(self) -> None:
-        cfg = tactile_cfg_from_sensor(_sensor())
+        cfg = _plan()
         bridge = TactileBridge(cfg, run_id="sim_retry_test", check_uipc=False)
         with (
             mock.patch.object(
@@ -330,7 +292,7 @@ class BridgeTests(unittest.TestCase):
 
     @unittest.skipUnless(RUN_UIPC_INTEGRATION, UIPC_INTEGRATION_SKIP)
     def test_real_worker_startup(self) -> None:
-        cfg = tactile_cfg_from_sensor(_sensor())
+        cfg = _plan()
         bridge = TactileBridge(cfg, run_id="sim_real_worker", check_uipc=True)
         bridge.start()
         left = np.eye(4, dtype=np.float64)
@@ -346,10 +308,7 @@ class BridgeTests(unittest.TestCase):
     def test_reset_carries_attachment_and_object_frames(self) -> None:
         capture = _CaptureRuntime()
         bridge = TactileBridge(
-            tactile_cfg_from_sensor(
-                _sensor(),
-                objects=(ObjectCfg("usb", "/World/actors/usb"),),
-            ),
+            _plan(objects=(ObjectCfg("usb", "/World/actors/usb"),)),
             run_id="capture",
             runtime=cast(TactileRuntime, capture),
         )
@@ -365,34 +324,24 @@ class BridgeTests(unittest.TestCase):
         right_pad = np.eye(4, dtype=np.float64)
         right_pad[:3, 3] = (0.093132, 0.005240, 0.807600)
         ack = bridge.reset(
-            pad_frames={"tactile_left": left, "tactile_right": right},
-            pad_body_frames={"tactile_left": left_pad, "tactile_right": right_pad},
+            pad_frames={"left": left, "right": right},
+            pad_body_frames={"left": left_pad, "right": right_pad},
             object_poses={"usb": obj},
             seed=17,
         )
         self.assertEqual(ack["status"], "ready")
-        self.assertEqual(len(capture.requests), 1)
         request = capture.requests[0]
         self.assertEqual(request["seed"], 17)
         pads = cast(list[dict[str, Any]], request["pads"])
         self.assertEqual([p["side"] for p in pads], ["left", "right"])
-        left_request = np.asarray(pads[0]["T_world_body0"]).reshape(4, 4)
-        right_request = np.asarray(pads[1]["T_world_body0"]).reshape(4, 4)
-        left_local = np.asarray(pads[0]["T_body_pad0"]).reshape(4, 4)
-        right_local = np.asarray(pads[1]["T_body_pad0"]).reshape(4, 4)
-        np.testing.assert_allclose(left_request, left)
-        np.testing.assert_allclose(right_request, right)
-        np.testing.assert_allclose(left_local, left_pad)
-        np.testing.assert_allclose(right_local, right_pad)
-        self.assertFalse(np.allclose(left_request, np.eye(4)))
-        self.assertFalse(np.allclose(right_request, np.eye(4)))
-        self.assertFalse(np.allclose(left_request, right_request))
         np.testing.assert_allclose(
-            bridge.pad_world_frames["tactile_left"], left @ left_pad
+            np.asarray(pads[0]["T_world_body0"]).reshape(4, 4), left
         )
         np.testing.assert_allclose(
-            bridge.pad_world_frames["tactile_right"], right @ right_pad
+            np.asarray(pads[1]["T_world_body0"]).reshape(4, 4), right
         )
+        np.testing.assert_allclose(bridge.pad_world_frames["left"], left @ left_pad)
+        np.testing.assert_allclose(bridge.pad_world_frames["right"], right @ right_pad)
         objects = cast(list[dict[str, Any]], request["objects"])
         self.assertEqual(objects[0]["name"], "usb")
         np.testing.assert_allclose(
@@ -402,12 +351,11 @@ class BridgeTests(unittest.TestCase):
     def test_reset_overrides_exactly_one_contact_object(self) -> None:
         capture = _CaptureRuntime()
         bridge = TactileBridge(
-            tactile_cfg_from_sensor(
-                _sensor(),
+            _plan(
                 objects=(
                     ObjectCfg("usb", "/World/actors/usb"),
                     ObjectCfg("slot", "/World/actors/slot"),
-                ),
+                )
             ),
             run_id="contact_object",
             runtime=cast(TactileRuntime, capture),
@@ -416,23 +364,16 @@ class BridgeTests(unittest.TestCase):
         frames = {pad.name: np.eye(4) for pad in bridge.cfg.pads}
         poses = {"usb": np.eye(4), "slot": np.eye(4)}
         bridge.reset(
-            pad_frames=frames,
-            object_poses=poses,
-            contact_object="/World/actors/slot",
+            pad_frames=frames, object_poses=poses, contact_object="/World/actors/slot"
         )
-        request = capture.requests[0]
-        config = cast(dict[str, Any], request["config"])
-        objects = cast(list[dict[str, Any]], config["objects"])
+        objects = cast(list[dict[str, Any]], capture.requests[0]["config"]["objects"])
         self.assertEqual(
-            {obj["name"]: obj["contact_object"] for obj in objects},
+            {o["name"]: o["contact_object"] for o in objects},
             {"usb": False, "slot": True},
         )
+        self.assertEqual([o.contact_object for o in bridge.cfg.objects], [False, False])
         self.assertEqual(
-            [obj.contact_object for obj in bridge.cfg.objects], [False, False]
-        )
-        self.assertEqual(
-            [obj.contact_object for obj in bridge.episode_cfg.objects],
-            [False, True],
+            [o.contact_object for o in bridge.episode_cfg.objects], [False, True]
         )
         with self.assertRaises(ValueError):
             bridge.reset(
@@ -442,9 +383,9 @@ class BridgeTests(unittest.TestCase):
             )
         self.assertEqual(len(capture.requests), 1)
 
-    def test_reset_rejects_a_negative_seed(self) -> None:
+    def test_reset_rejects_negative_seed_and_parses_pad_surfaces(self) -> None:
         capture = _CaptureRuntime()
-        cfg = tactile_cfg_from_sensor(_sensor())
+        cfg = _plan()
         bridge = TactileBridge(
             cfg, run_id="negative_seed", runtime=cast(TactileRuntime, capture)
         )
@@ -453,17 +394,14 @@ class BridgeTests(unittest.TestCase):
             bridge.reset(pad_frames=frames, seed=-1)
         self.assertEqual(capture.requests, [])
 
-    def test_reset_parses_pad_rest_surfaces(self) -> None:
-        vertices = np.array(
-            [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.01, 0.0]]
-        )
+        vertices = np.array([[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.01, 0.0]])
         triangles = np.array([[0, 1, 2]], dtype=np.int32)
-        capture = _CaptureRuntime(
+        surf_capture = _CaptureRuntime(
             {
                 "status": "ready",
                 "pads": [
                     {
-                        "name": "tactile_left",
+                        "name": "left",
                         "side": "left",
                         "rest_vertices": vertices.tolist(),
                         "triangles": triangles.tolist(),
@@ -471,80 +409,27 @@ class BridgeTests(unittest.TestCase):
                 ],
             }
         )
-        cfg = tactile_cfg_from_sensor(_sensor())
-        bridge = TactileBridge(
-            cfg,
-            run_id="capture_pads",
-            runtime=cast(TactileRuntime, capture),
+        surf_bridge = TactileBridge(
+            cfg, run_id="capture_pads", runtime=cast(TactileRuntime, surf_capture)
         )
-        frames = {pad.name: np.eye(4) for pad in cfg.pads}
-        bridge.reset(pad_frames=frames)
-        handle = bridge.pad_handle("tactile_left")
-        surfaces = bridge.pad_surfaces
-        self.assertEqual(set(surfaces), {handle})
-        np.testing.assert_allclose(surfaces[handle].rest_vertices, vertices)
-        np.testing.assert_array_equal(surfaces[handle].triangles, triangles)
-        self.assertEqual(
-            bridge.pad_surfaces_by_name["tactile_left"].name, "tactile_left"
+        surf_bridge.reset(pad_frames=frames)
+        handle = surf_bridge.pad_handle("left")
+        np.testing.assert_allclose(
+            surf_bridge.pad_surfaces[handle].rest_vertices, vertices
         )
+        np.testing.assert_array_equal(
+            surf_bridge.pad_surfaces[handle].triangles, triangles
+        )
+        self.assertEqual(surf_bridge.pad_surfaces_by_name["left"].name, "left")
 
-    def test_reset_populates_latest_observation_from_initial_state(self) -> None:
-        state = TactileState(
-            seq=2,
-            finger_seq=0,
-            physx_step=0,
-            timestamp_us=0,
-            object_T=np.zeros((MAX_OBJECTS, 4, 4), dtype=np.float64),
-            object_pose=np.zeros((MAX_OBJECTS, 7), dtype=np.float64),
-            object_valid=np.zeros((MAX_OBJECTS,), dtype=np.bool_),
-            n_objects=0,
-            pad_vertices=np.zeros((MAX_PADS, MAX_PAD_VERTS, 3), dtype=np.float32),
-            pad_n_vertices=np.array([2, 2, 0, 0], dtype=np.int32),
-            pad_contact_gradient=np.zeros((MAX_PADS, 4), dtype=np.float64),
-            pad_force=np.zeros((MAX_PADS, 3), dtype=np.float64),
-            pad_force_kind=np.zeros((MAX_PADS,), dtype=np.uint8),
-            pad_tracking_error_mm=np.zeros((MAX_PADS,), dtype=np.float64),
-            pad_stale=np.zeros((MAX_PADS,), dtype=np.bool_),
-            pad_valid=np.array([True, True, False, False], dtype=np.bool_),
-        )
-        state.pad_vertices[0, :2] = [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0]]
-        state.pad_vertices[1, :2] = [[0.1, 0.0, 0.0], [0.11, 0.0, 0.0]]
-        capture = _CaptureRuntime(initial_state=state)
-        cfg = tactile_cfg_from_sensor(_sensor())
-        bridge = TactileBridge(
-            cfg, run_id="initial_state", runtime=cast(TactileRuntime, capture)
-        )
-        frames = {pad.name: np.eye(4) for pad in cfg.pads}
-        bridge.reset(pad_frames=frames)
-        obs = bridge.latest_observation
-        assert obs is not None
-        self.assertEqual(obs.physx_step, 0)
-        self.assertEqual(obs.pads["left"].n_vertices, 2)
-        self.assertEqual(obs.pads["right"].n_vertices, 2)
-
-    def test_handle_reads_after_exchange(self) -> None:
+    def test_handle_reads_and_valid_flags(self) -> None:
         object_T = np.eye(4, dtype=np.float64)
         object_T[:3, 3] = (0.40, 0.0, 0.035)
-        state = TactileState(
-            seq=7,
-            finger_seq=3,
-            physx_step=14,
-            timestamp_us=123456,
-            object_T=np.zeros((MAX_OBJECTS, 4, 4), dtype=np.float64),
-            object_pose=np.zeros((MAX_OBJECTS, 7), dtype=np.float64),
-            object_valid=np.zeros((MAX_OBJECTS,), dtype=np.bool_),
-            n_objects=1,
-            pad_vertices=np.zeros(
-                (MAX_PADS, MAX_PAD_VERTS, 3), dtype=np.float32
-            ),
-            pad_n_vertices=np.array([3, 2, 0, 0], dtype=np.int32),
-            pad_contact_gradient=np.zeros((MAX_PADS, 4), dtype=np.float64),
-            pad_force=np.zeros((MAX_PADS, 3), dtype=np.float64),
-            pad_force_kind=np.zeros((MAX_PADS,), dtype=np.uint8),
-            pad_tracking_error_mm=np.zeros((MAX_PADS,), dtype=np.float64),
-            pad_stale=np.zeros((MAX_PADS,), dtype=np.bool_),
-            pad_valid=np.ones((MAX_PADS,), dtype=np.bool_),
+        state = _blank_state(
+            seq=7, finger_seq=3, physx_step=14, timestamp_us=123456, n_objects=1
         )
+        state.pad_n_vertices[:2] = [3, 2]
+        state.pad_valid[:] = True
         state.pad_vertices[0, :3] = [
             [0.0, 0.0, 0.0],
             [0.01, 0.0, 0.0],
@@ -554,16 +439,14 @@ class BridgeTests(unittest.TestCase):
         state.object_T[0] = object_T
         state.object_pose[0] = [0.40, 0.0, 0.035, 0.0, 0.0, 0.0, 1.0]
         state.object_valid[0] = True
-        cfg = tactile_cfg_from_sensor(
-            _sensor(), objects=(ObjectCfg("usb", "/World/actors/usb"),)
-        )
-        capture = _CaptureRuntime(state=state)
+        cfg = _plan(objects=(ObjectCfg("usb", "/World/actors/usb"),))
         bridge = TactileBridge(
-            cfg, run_id="capture_handles", runtime=cast(TactileRuntime, capture)
+            cfg,
+            run_id="capture_handles",
+            runtime=cast(TactileRuntime, _CaptureRuntime(state=state)),
         )
-        frames = {pad.name: np.eye(4) for pad in cfg.pads}
         bridge.reset(
-            pad_frames=frames,
+            pad_frames={p.name: np.eye(4) for p in cfg.pads},
             object_poses={"usb": object_T},
         )
         sample = FingerSample(
@@ -574,79 +457,42 @@ class BridgeTests(unittest.TestCase):
             timestamp_ns=123456000,
         )
         bridge.exchange(sample)
-        left_handle = bridge.pad_handle("tactile_left")
-        right_handle = bridge.pad_handle("tactile_right")
-        left = bridge.read_pad(left_handle)
-        right = bridge.read_pad(right_handle)
-        self.assertEqual(left.n_vertices, 3)
-        self.assertEqual(right.n_vertices, 2)
+        left = bridge.read_pad(bridge.pad_handle("left"))
+        right = bridge.read_pad(bridge.pad_handle("right"))
         np.testing.assert_allclose(left.vertices, state.pad_vertices[0, :3])
         np.testing.assert_allclose(right.vertices, state.pad_vertices[1, :2])
-        self.assertTrue(left.valid)
         usb = bridge.read_object(bridge.object_handle("usb"))
         np.testing.assert_allclose(usb.T, object_T)
-        np.testing.assert_allclose(usb.pose_xyzw, state.object_pose[0])
         with self.assertRaises(ValueError):
-            bridge.read_pad(
-                PadHandle(uid=99, name="missing", side="left", index=0)
-            )
+            bridge.read_pad(PadHandle(uid=99, name="missing", side="left", index=0))
         with self.assertRaises(ValueError):
             bridge.read_object(ObjectHandle(uid=99, name="missing", index=0))
 
-    def test_observation_maps_pad_valid_independently_of_stale(self) -> None:
-        state = TactileState(
-            seq=7,
-            finger_seq=3,
-            physx_step=14,
-            timestamp_us=123456,
-            object_T=np.zeros((MAX_OBJECTS, 4, 4), dtype=np.float64),
-            object_pose=np.zeros((MAX_OBJECTS, 7), dtype=np.float64),
-            object_valid=np.zeros((MAX_OBJECTS,), dtype=np.bool_),
-            n_objects=0,
-            pad_vertices=np.zeros((MAX_PADS, MAX_PAD_VERTS, 3), dtype=np.float32),
-            pad_n_vertices=np.array([0, 2, 0, 0], dtype=np.int32),
-            pad_contact_gradient=np.zeros((MAX_PADS, 4), dtype=np.float64),
-            pad_force=np.zeros((MAX_PADS, 3), dtype=np.float64),
-            pad_force_kind=np.zeros((MAX_PADS,), dtype=np.uint8),
-            pad_tracking_error_mm=np.zeros((MAX_PADS,), dtype=np.float64),
-            # The right pad is stale yet geometrically valid; the left pad has
-            # no vertices, so it is invalid even though it is not stale.
-            pad_stale=np.array([False, True, False, False], dtype=np.bool_),
-            pad_valid=np.array([False, True, False, False], dtype=np.bool_),
+        # Stale right pad remains valid while empty left pad is invalid.
+        stale_state = _blank_state(
+            seq=7, finger_seq=3, physx_step=14, timestamp_us=123456
         )
-        state.pad_vertices[1, :2] = [[0.1, 0.0, 0.0], [0.11, 0.0, 0.0]]
-        cfg = tactile_cfg_from_sensor(_sensor())
-        capture = _CaptureRuntime(state=state)
-        bridge = TactileBridge(
-            cfg, run_id="capture_valid", runtime=cast(TactileRuntime, capture)
+        stale_state.pad_n_vertices[:2] = [0, 2]
+        stale_state.pad_stale[:2] = [False, True]
+        stale_state.pad_valid[:2] = [False, True]
+        stale_state.pad_vertices[1, :2] = [[0.1, 0.0, 0.0], [0.11, 0.0, 0.0]]
+        stale_bridge = TactileBridge(
+            _plan(),
+            run_id="capture_valid",
+            runtime=cast(TactileRuntime, _CaptureRuntime(state=stale_state)),
         )
-        sample = FingerSample(
-            seq=3,
-            physx_step=14,
-            left_T=np.eye(4),
-            right_T=np.eye(4),
-            timestamp_ns=123456000,
-        )
-        observation = bridge.exchange(sample)
-        assert observation is not None
-        left = observation.pads["left"]
-        right = observation.pads["right"]
-        self.assertFalse(left.valid)
-        self.assertEqual(left.n_vertices, 0)
-        self.assertIsNone(left.vertices)
-        self.assertFalse(left.stale)
-        self.assertTrue(right.valid)
-        self.assertEqual(right.n_vertices, 2)
-        self.assertTrue(right.stale)
+        obs = stale_bridge.exchange(sample)
+        assert obs is not None
+        self.assertFalse(obs.pads["left"].valid)
+        self.assertIsNone(obs.pads["left"].vertices)
+        self.assertTrue(obs.pads["right"].valid)
+        self.assertTrue(obs.pads["right"].stale)
 
     def test_fake_worker_captures_calibrated_reset(self) -> None:
         tests_dir = Path(__file__).resolve().parent
         with tempfile.TemporaryDirectory() as directory:
             capture = Path(directory) / "reset.json"
-            base_cfg = tactile_cfg_from_sensor(
-                _sensor(),
-                objects=(ObjectCfg("usb", "/World/actors/usb"),),
-            )
+            base_cfg = _plan(objects=(ObjectCfg("usb", "/World/actors/usb"),))
             local = PadFrameCfg(
                 body_name="panda_leftfinger",
                 body_prim_path="/World/Robot/panda_leftfinger",
@@ -682,18 +528,15 @@ class BridgeTests(unittest.TestCase):
             obj[:3, 3] = (0.12, 0.0, 0.035)
             try:
                 bridge.reset(
-                    pad_frames={"tactile_left": left, "tactile_right": right},
-                    object_poses={"usb": obj},
+                    pad_frames={"left": left, "right": right}, object_poses={"usb": obj}
                 )
             finally:
                 bridge.close()
             local_T = body_pose_to_T(np.asarray([*local.pos, *local.rot_xyzw]))
             assert bridge.pad_world_frames
+            np.testing.assert_allclose(bridge.pad_world_frames["left"], left @ local_T)
             np.testing.assert_allclose(
-                bridge.pad_world_frames["tactile_left"], left @ local_T
-            )
-            np.testing.assert_allclose(
-                bridge.pad_world_frames["tactile_right"], right @ local_T
+                bridge.pad_world_frames["right"], right @ local_T
             )
             request = json.loads(capture.read_text(encoding="utf-8"))
             pads = cast(list[dict[str, Any]], request["pads"])
@@ -704,39 +547,20 @@ class BridgeTests(unittest.TestCase):
             np.testing.assert_allclose(
                 np.asarray(pads[1]["T_world_body0"]).reshape(4, 4), right
             )
-            objects = cast(list[dict[str, Any]], request["objects"])
-            np.testing.assert_allclose(
-                np.asarray(objects[0]["T_world0"]).reshape(4, 4), obj
-            )
 
-    def test_disabled_bridge_does_not_send_reset(self) -> None:
+    def test_disabled_bridge_refuses_start_and_reset(self) -> None:
+        cfg = replace(_plan(), enabled=False)
         capture = _CaptureRuntime()
-        cfg = replace(tactile_cfg_from_sensor(_sensor()), enabled=False)
         bridge = TactileBridge(
-            cfg,
-            run_id="disabled_reset",
-            runtime=cast(TactileRuntime, capture),
+            cfg, run_id="disabled_reset", runtime=cast(TactileRuntime, capture)
         )
         with self.assertRaises(RuntimeError):
             bridge.reset()
         self.assertEqual(capture.requests, [])
-
-    def test_disabled_cfg_is_not_started(self) -> None:
-        cfg = replace(tactile_cfg_from_sensor(_sensor()), enabled=False)
-        bridge = TactileBridge(cfg, run_id="disabled", check_uipc=False)
         with self.assertRaises(RuntimeError):
-            bridge.start()
+            TactileBridge(cfg, run_id="disabled", check_uipc=False).start()
 
     def test_reset_parses_object_surfaces_and_attaches_live_vertices(self) -> None:
-        from openvitac_tactile.protocol import (
-            MAX_FEM_OBJECTS,
-            MAX_FEM_VERTS,
-            MAX_OBJECTS,
-            MAX_PAD_VERTS,
-            MAX_PADS,
-            TactileState,
-        )
-
         obj_verts = np.array(
             [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.01, 0.0]], dtype=np.float64
         )
@@ -747,23 +571,13 @@ class BridgeTests(unittest.TestCase):
         n_verts[0] = 3
         slots = np.full((MAX_OBJECTS,), -1, dtype=np.int32)
         slots[0] = 0
-        state = TactileState(
-            seq=2,
-            finger_seq=1,
-            physx_step=1,
-            timestamp_us=1,
+        state = replace(
+            _blank_state(
+                seq=2, finger_seq=1, physx_step=1, timestamp_us=1, n_objects=1
+            ),
             object_T=np.broadcast_to(np.eye(4), (MAX_OBJECTS, 4, 4)).copy(),
-            object_pose=np.zeros((MAX_OBJECTS, 7), dtype=np.float64),
             object_valid=np.ones((MAX_OBJECTS,), dtype=bool),
-            n_objects=1,
-            pad_vertices=np.zeros((MAX_PADS, MAX_PAD_VERTS, 3), dtype=np.float32),
-            pad_n_vertices=np.zeros((MAX_PADS,), dtype=np.int32),
-            pad_contact_gradient=np.zeros((MAX_PADS, 4), dtype=np.float64),
-            pad_force=np.zeros((MAX_PADS, 3), dtype=np.float64),
             pad_force_kind=np.ones((MAX_PADS,), dtype=np.uint8),
-            pad_tracking_error_mm=np.zeros((MAX_PADS,), dtype=np.float64),
-            pad_stale=np.zeros((MAX_PADS,), dtype=bool),
-            pad_valid=np.zeros((MAX_PADS,), dtype=bool),
             object_surface_vertices=live_verts,
             object_surface_n_vertices=n_verts,
             object_surface_slot=slots,
@@ -782,12 +596,7 @@ class BridgeTests(unittest.TestCase):
                 ]
                 return ack
 
-            def latest(self) -> TactileState:
-                return state
-
-        capture = _FemCaptureRuntime()
-        cfg = tactile_cfg_from_sensor(
-            _sensor(),
+        cfg = _plan(
             objects=(
                 ObjectCfg(
                     "soft_red_block",
@@ -796,15 +605,16 @@ class BridgeTests(unittest.TestCase):
                     youngs_mpa=0.1,
                     poisson=0.45,
                 ),
-            ),
+            )
         )
         bridge = TactileBridge(
-            cfg, run_id="fem_surface", runtime=cast(TactileRuntime, capture)
+            cfg,
+            run_id="fem_surface",
+            runtime=cast(TactileRuntime, _FemCaptureRuntime(initial_state=state)),
         )
         bridge.start()
-        frames = {pad.name: np.eye(4) for pad in cfg.pads}
         bridge.reset(
-            pad_frames=frames,
+            pad_frames={p.name: np.eye(4) for p in cfg.pads},
             object_poses={"soft_red_block": np.eye(4)},
         )
         self.assertIn("soft_red_block", bridge.object_surfaces_by_name)

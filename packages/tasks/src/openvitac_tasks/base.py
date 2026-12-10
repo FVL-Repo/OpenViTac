@@ -115,7 +115,7 @@ class Task:
     light: LightSpec = field(default_factory=LightSpec)
     joints: tuple[Joint, ...] = ()  # mechanism links between actors
     joint_pos: dict[str, float] | None = None  # None = embodiment default
-    settle_steps: int = 20  # pre-rollout physics steps; 0 = legacy no-settle
+    settle_steps: int = 20  # pre-rollout physics steps; 0 disables settle
     timeout_s: float = 20.0  # simulated-second cap; sim converts from dt
     randomizer: Callable[[Task, int], EpisodeRandomization] | None = field(
         default=None, repr=False, compare=False

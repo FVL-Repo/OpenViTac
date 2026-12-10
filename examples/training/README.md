@@ -70,15 +70,15 @@ uv run --project examples/training/openpi_runtime python examples/training/run.p
   --host 0.0.0.0 --port 8000
 ```
 
-2. Run closed-loop evaluation from the OpenViTac environment:
+2. Run closed-loop evaluation from the OpenViTac environment (`run.py serve` outputs absolute joint targets via `AbsoluteActions`):
 
 ```bash
-# OpenVTLA (relative joint control, 4-frame AnyTouch2 tactile clip, 60 Hz cadence):
+# OpenVTLA (4-frame AnyTouch2 tactile clip, 60 Hz cadence):
 uv run openvitac eval insert_USB --policy ws://127.0.0.1:8000 \
-  --control-mode relative_joint --open-loop-horizon 8 --action-repeat 2 \
+  --control-mode abs_joint --open-loop-horizon 8 --action-repeat 2 \
   --tactile-history-frames 4 --tactile-history-stride 2 --episodes 10
 
 # Vision-only pi0.5:
 uv run openvitac eval insert_USB --policy ws://127.0.0.1:8000 \
-  --control-mode relative_joint --no-send-tactile --episodes 10
+  --control-mode abs_joint --no-send-tactile --episodes 10
 ```

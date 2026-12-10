@@ -119,9 +119,7 @@ class SeedAndTaskTests(unittest.TestCase):
         self.assertEqual(xense_by_emb.embodiment.name, "franka_panda_xense")
         self.assertEqual(xense_by_emb.sensors[0].sensor.kind, "xense_ws")
 
-        xense_by_sensor = resolve_task(
-            "weight_classification", sensor="xense_ws"
-        )
+        xense_by_sensor = resolve_task("weight_classification", sensor="xense_ws")
         self.assertEqual(xense_by_sensor.embodiment.name, "franka_panda_xense")
         self.assertEqual(xense_by_sensor.sensors[0].sensor.kind, "xense_ws")
 
@@ -172,9 +170,7 @@ class PolicyTests(unittest.TestCase):
             obs = _synthetic_obs()
             p_fn = CallablePolicy(f"{mod_name}:fn_policy")
             p_fn.reset(task, obs, world=object())
-            np.testing.assert_allclose(
-                p_fn.act(obs, world=object()), obs.state + 0.01
-            )
+            np.testing.assert_allclose(p_fn.act(obs, world=object()), obs.state + 0.01)
             p_fn.close()
 
             p_cls = CallablePolicy(f"{mod_name}:ClassPolicy")
@@ -249,6 +245,103 @@ class PolicyTests(unittest.TestCase):
                 policy.close()
                 server.shutdown()
 
+    def test_websocket_policy_tactile_clip_and_action_repeat(self) -> None:
+        received_obs: list[dict[str, Any]] = []
+
+        def handler(conn: Any) -> None:
+            conn.send(msgpack_numpy.packb({"server": "mock-openvtla"}))
+            for raw in conn:
+                payload = msgpack_numpy.unpackb(raw)
+                received_obs.append(payload)
+                chunk = np.stack(
+                    [np.full(8, float(i + 1), dtype=np.float32) for i in range(4)],
+                    axis=0,
+                )
+                conn.send(msgpack_numpy.packb({"actions": chunk}))
+
+        def obs_with_marker(val: int, physics_step: int) -> EnvObservation:
+            base = _synthetic_obs()
+            assert base.tactile is not None
+            tactile = TactileObservation(
+                seq=val,
+                finger_seq=val,
+                physx_step=physics_step,
+                tactile_marker_rgb={
+                    "left": np.full((64, 64, 3), val, dtype=np.uint8),
+                    "right": np.full((64, 64, 3), val + 1, dtype=np.uint8),
+                },
+            )
+            return EnvObservation(
+                images=base.images,
+                joint_pos=base.joint_pos,
+                joint_vel=base.joint_vel,
+                arm_joint_pos=base.arm_joint_pos,
+                gripper_qpos=base.gripper_qpos,
+                state=base.state,
+                ee_pos=base.ee_pos,
+                ee_quat=base.ee_quat,
+                tactile=tactile,
+                instruction=base.instruction,
+                physics_step=physics_step,
+                timestamp_us=physics_step * 8333,
+                raw=base.raw,
+            )
+
+        with websockets.sync.server.serve(handler, "127.0.0.1", 0) as server:
+            port = server.socket.getsockname()[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            policy = OpenPiWebsocketPolicy(
+                f"ws://127.0.0.1:{port}",
+                open_loop_horizon=2,
+                control_mode="abs_joint",
+                image_size=64,
+                send_tactile=True,
+                tactile_history_frames=4,
+                tactile_history_stride=2,
+                record_every=2,
+                action_repeat=2,
+            )
+            try:
+                task = TASKS["weight_classification"]
+                policy.reset(task, obs_with_marker(10, 0), world=object())
+                out = [
+                    float(
+                        policy.act(obs_with_marker(10 + 10 * t, t), world=object())[0]
+                    )
+                    for t in range(16)
+                ]
+                # horizon=2 * action_repeat=2 => 4 inference calls over 16 ticks.
+                self.assertEqual(len(received_obs), 4)
+                self.assertEqual(
+                    out,
+                    [1.0, 1.0, 2.0, 2.0] * 4,
+                )
+                first = received_obs[0]
+                self.assertNotIn("observation/left_tactile_image", first)
+                self.assertEqual(
+                    first["observation/left_tactile_clip"].shape, (4, 64, 64, 3)
+                )
+                self.assertEqual(
+                    [
+                        int(first["observation/left_tactile_clip"][k, 0, 0, 0])
+                        for k in range(4)
+                    ],
+                    [10, 10, 10, 10],
+                )
+                # At tick 12 (recorded ticks 0,2,4,6,8,10,12 -> vals 10..130 step 20):
+                fourth = received_obs[3]
+                self.assertEqual(
+                    [
+                        int(fourth["observation/left_tactile_clip"][k, 0, 0, 0])
+                        for k in range(4)
+                    ],
+                    [10, 50, 90, 130],
+                )
+            finally:
+                policy.close()
+                server.shutdown()
+
 
 class EvalCliTests(unittest.TestCase):
     def test_preflight_validation_runs_before_launch(self) -> None:
@@ -305,9 +398,7 @@ class EvalCliTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as directory,
             mock.patch.object(eval_module, "tee_output", contextlib.nullcontext),
             mock.patch.object(eval_module.sim, "launch", _fake_launch),
-            mock.patch.object(
-                eval_module, "resolve_policy", return_value=fake_policy
-            ),
+            mock.patch.object(eval_module, "resolve_policy", return_value=fake_policy),
             mock.patch.object(eval_module, "EpisodeRunner", _FakeRunner),
         ):
             eval_cmd(
@@ -375,20 +466,6 @@ class RunnerAndVideoTests(unittest.TestCase):
         def _pad(side: str, value: int) -> TactileFrame:
             return TactileFrame(
                 side=side,
-                vertices=None,
-                n_vertices=0,
-                contact_gradient=None,
-                force=None,
-                force_kind="none",
-                contact_count=0,
-                min_sd_proxy_mm=0.0,
-                min_sd_full_mm=None,
-                tracking_error_mm=0.0,
-                seq=1,
-                age_ms=0.0,
-                stale=False,
-                valid=True,
-                marker_rgb=None,
                 gel_particle=np.full((240, 320, 3), value, dtype=np.uint8),
             )
 
@@ -400,6 +477,10 @@ class RunnerAndVideoTests(unittest.TestCase):
             joint_pos=np.zeros(9, dtype=np.float32),
             joint_vel=np.zeros(9, dtype=np.float32),
             action=np.zeros(9, dtype=np.float32),
+            state=np.zeros(8, dtype=np.float32),
+            ee_pose=np.array([0.4, 0.0, 0.2, 1.0, 0.0, 0.0, 0.0], dtype=np.float32),
+            step=0,
+            timestamp_us=0,
             tactile={"left": _pad("left", 110), "right": _pad("right", 220)},
         )
         rendered = _layout_frame(frame, ["head", "wrist"])
