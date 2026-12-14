@@ -6,6 +6,7 @@ imports no UIPC/Isaac code so the parent process can import it anywhere.
 
 from __future__ import annotations
 
+import math
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -154,6 +155,39 @@ class JointCfg:
 
 
 @dataclass(frozen=True)
+class FractureCfg:
+    """Threshold fracture handoff from an intact ABD object to dormant shards."""
+
+    shards: tuple[str, ...]
+    fracture_strain: float
+    critical_impact_speed_mps: float
+    park_pos: tuple[float, float, float] = (0.46, -1.10, 0.45)
+    contact_zone_m: float = 0.002
+    arm_after_steps: int = 8
+
+    def __post_init__(self) -> None:
+        if not self.shards or any(not name for name in self.shards):
+            raise ValueError("FractureCfg.shards must be non-empty object names")
+        if len(set(self.shards)) != len(self.shards):
+            raise ValueError("FractureCfg.shards must not contain duplicates")
+        if self.fracture_strain <= 0.0 or not math.isfinite(self.fracture_strain):
+            raise ValueError("FractureCfg.fracture_strain must be positive")
+        if (
+            self.critical_impact_speed_mps <= 0.0
+            or not math.isfinite(self.critical_impact_speed_mps)
+        ):
+            raise ValueError("FractureCfg.critical_impact_speed_mps must be positive")
+        if self.contact_zone_m <= 0.0 or not math.isfinite(self.contact_zone_m):
+            raise ValueError("FractureCfg.contact_zone_m must be positive")
+        if self.arm_after_steps < 0:
+            raise ValueError("FractureCfg.arm_after_steps must be non-negative")
+        if len(self.park_pos) != 3 or not all(
+            math.isfinite(v) for v in self.park_pos
+        ):
+            raise ValueError("FractureCfg.park_pos must be a finite 3-vector")
+
+
+@dataclass(frozen=True)
 class ObjectCfg:
     name: str
     prim_path: str
@@ -172,6 +206,8 @@ class ObjectCfg:
     fixed: bool = False
     contact_object: bool = False
     """Measure per-pad contact against this object (exactly one non-fixed UIPC)."""
+    dormant: bool = False
+    fracture: FractureCfg | None = None
     boxes: tuple[BoxSpec, ...] = ()
     max_speed_mps: float = 5.0
     max_penetration_mm: float = 0.25
@@ -213,6 +249,27 @@ class ObjectCfg:
             )
         if self.contact_object and self.fixed:
             raise ValueError("ObjectCfg.contact_object must be a non-fixed object")
+        if self.dormant and (
+            self.authority != "uipc"
+            or self.constitution != "abd"
+            or self.fixed
+            or self.contact_object
+            or self.fracture is not None
+        ):
+            raise ValueError(
+                f"ObjectCfg {self.name!r} dormant requires non-fixed, "
+                "non-contact UIPC ABD object without fracture"
+            )
+        if self.fracture is not None and (
+            self.authority != "uipc"
+            or self.constitution != "abd"
+            or self.fixed
+            or self.dormant
+        ):
+            raise ValueError(
+                f"ObjectCfg {self.name!r} fracture requires active non-fixed "
+                "UIPC ABD object"
+            )
         for center, half in self.boxes:
             if len(center) != 3 or len(half) != 3:
                 raise ValueError("ObjectCfg.boxes entries must be 3-vectors")
@@ -345,6 +402,27 @@ class TactileCfg:
         if len(sides) != len(set(sides)):
             raise ValueError("TactileCfg.pads sides must be unique")
         object_names = {obj.name for obj in self.objects}
+        object_by_name = {obj.name: obj for obj in self.objects}
+        claimed_shards: set[str] = set()
+        for obj in self.objects:
+            if obj.fracture is None:
+                continue
+            for shard_name in obj.fracture.shards:
+                if shard_name == obj.name:
+                    raise ValueError(
+                        f"object {obj.name!r} fracture cannot list itself as a shard"
+                    )
+                if shard_name in claimed_shards:
+                    raise ValueError(
+                        f"fracture shard {shard_name!r} is claimed by multiple objects"
+                    )
+                shard = object_by_name.get(shard_name)
+                if shard is None or not shard.dormant:
+                    raise ValueError(
+                        f"object {obj.name!r} fracture shard {shard_name!r} "
+                        "must reference a dormant ObjectCfg"
+                    )
+                claimed_shards.add(shard_name)
         joint_names: set[str] = set()
         for joint in self.joints:
             if joint.name in joint_names:

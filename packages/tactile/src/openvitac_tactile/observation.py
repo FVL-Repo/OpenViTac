@@ -40,6 +40,9 @@ class ObjectObservation:
     pose_xyzw: NDArray[np.float32]
     valid: bool = True
     vertices: NDArray[np.float32] | None = None
+    strain: float = 0.0
+    fractured: bool = False
+    fracture_reason: Literal["", "squeeze", "impact"] = ""
 
 
 @dataclass(frozen=True)

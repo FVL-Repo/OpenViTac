@@ -25,10 +25,13 @@ from .assets import (
     load_tet_mesh,
     published_surface,
 )
-from .config import JointCfg, ObjectCfg, PadCfg, TactileCfg
+from .config import FractureCfg, JointCfg, ObjectCfg, PadCfg, TactileCfg
 from .contact_metrics import pad_object_metrics, select_contact_index
 from .protocol import (
     FORCE_KIND_CONTACT_GRADIENT,
+    FRACTURE_IMPACT,
+    FRACTURE_NONE,
+    FRACTURE_SQUEEZE,
     MAX_FEM_OBJECTS,
     MAX_FEM_VERTS,
     MAX_OBJECTS,
@@ -279,7 +282,7 @@ def _object_pose(obj: _Object) -> NDArray[np.float64]:
     if obj.cfg.constitution == "abd":
         return np.asarray(
             obj.slot.geometry().transforms().view(), dtype=np.float64
-        ).reshape(-1, 4, 4)[0]
+        ).reshape(-1, 4, 4)[0].copy()
     live_verts = np.asarray(
         _published_fem_surface(
             obj.slot.geometry(), max_vertices=MAX_FEM_VERTS
@@ -312,6 +315,60 @@ def _rigid_transform(
     T[:3, :3] = R
     T[:3, 3] = cb - R @ ca
     return T
+
+
+def von_mises_strain(F: NDArray[np.float64]) -> float:
+    """Rotation-invariant von Mises affine strain from a 3x3 linear map."""
+    matrix = np.asarray(F, dtype=np.float64)
+    if matrix.shape != (3, 3) or not np.all(np.isfinite(matrix)):
+        raise ValueError("F must be a finite 3x3 linear map")
+    E = 0.5 * (matrix.T @ matrix - np.eye(3))
+    return float(np.sqrt(2.0 / 3.0 * np.sum(E * E)))
+
+
+@dataclass
+class SupportImpactTracker:
+    """Flight-to-support impact gate separate from resting settled contact."""
+
+    critical_speed_mps: float
+    contact_zone_m: float = 0.002
+    flight_armed: bool = False
+
+    def __post_init__(self) -> None:
+        if (
+            not np.isfinite(self.critical_speed_mps)
+            or self.critical_speed_mps <= 0.0
+            or not np.isfinite(self.contact_zone_m)
+            or self.contact_zone_m <= 0.0
+        ):
+            raise ValueError("SupportImpactTracker limits must be finite and positive")
+
+    def advance(
+        self, incoming_downward_speed: float, upward_contact: bool, gap_m: float
+    ) -> bool:
+        if not np.isfinite(incoming_downward_speed) or not np.isfinite(gap_m):
+            raise ValueError("Impact speed and gap must be finite")
+        if not upward_contact and gap_m > self.contact_zone_m:
+            self.flight_armed = True
+        if upward_contact:
+            hit = (
+                self.flight_armed
+                and incoming_downward_speed >= self.critical_speed_mps
+            )
+            self.flight_armed = False
+            return bool(hit)
+        return False
+
+
+@dataclass
+class _FractureMonitor:
+    cfg: FractureCfg
+    impact: SupportImpactTracker
+    ref_F_inv: NDArray[np.float64] | None = None
+    prev_center: NDArray[np.float64] | None = None
+    prev_vel_z: float = 0.0
+    strain: float = 0.0
+    fracture_code: int = FRACTURE_NONE
 
 
 @dataclass
@@ -357,6 +414,14 @@ class UipcScene:
     _next_pad_uid: int = 0
     _next_object_uid: int = 0
     _next_fem_slot: int = 0
+    _step_count: int = 0
+    _workspace: str = ""
+    _fracture_monitors: dict[str, _FractureMonitor] = field(
+        default_factory=dict[str, _FractureMonitor], repr=False
+    )
+    _support_boxes: list[tuple[float, float, float, float, float]] = field(
+        default_factory=list[tuple[float, float, float, float, float]], repr=False
+    )
     _last_state: TactileState | None = field(default=None, repr=False)
 
     @property
@@ -491,7 +556,7 @@ class UipcScene:
                 T_obj,
                 density=float(cfg.density_kg_m3),
                 kappa_mpa=float(cfg.kappa_mpa),
-                fixed=bool(cfg.fixed),
+                fixed=bool(cfg.fixed or cfg.dormant),
             )
             return geometry
 
@@ -705,7 +770,7 @@ class UipcScene:
     def _select_contact_object(self) -> None:
         contact_index = select_contact_index(
             [
-                (obj.cfg.name, obj.cfg.fixed, obj.cfg.contact_object)
+                (obj.cfg.name, obj.cfg.fixed or obj.cfg.dormant, obj.cfg.contact_object)
                 for obj in self._objects
             ]
         )
@@ -718,6 +783,60 @@ class UipcScene:
         self._add_floor()
         self._register_fingers()
         self._select_contact_object()
+        self._fracture_monitors = {}
+        self._support_boxes = []
+        for obj in self._objects:
+            if obj.cfg.fracture is not None:
+                fcfg = obj.cfg.fracture
+                self._fracture_monitors[obj.cfg.name] = _FractureMonitor(
+                    cfg=fcfg,
+                    impact=SupportImpactTracker(
+                        critical_speed_mps=float(fcfg.critical_impact_speed_mps),
+                        contact_zone_m=float(fcfg.contact_zone_m),
+                    ),
+                )
+            if obj.cfg.fixed:
+                if obj.cfg.boxes:
+                    for center, half in obj.cfg.boxes:
+                        cx, cy, cz = center
+                        hx, hy, hz = half
+                        corners = np.array(
+                            [
+                                [cx + sx * hx, cy + sy * hy, cz + sz * hz]
+                                for sx in (-1.0, 1.0)
+                                for sy in (-1.0, 1.0)
+                                for sz in (-1.0, 1.0)
+                            ],
+                            dtype=np.float64,
+                        )
+                        wc = _transform_points(obj.rest_T, corners)
+                        self._support_boxes.append(
+                            (
+                                float(wc[:, 0].min()),
+                                float(wc[:, 0].max()),
+                                float(wc[:, 1].min()),
+                                float(wc[:, 1].max()),
+                                float(wc[:, 2].max()),
+                            )
+                        )
+                elif obj.rest_surface.size > 0:
+                    ws = _transform_points(obj.rest_T, obj.rest_surface)
+                    self._support_boxes.append(
+                        (
+                            float(ws[:, 0].min()),
+                            float(ws[:, 0].max()),
+                            float(ws[:, 1].min()),
+                            float(ws[:, 1].max()),
+                            float(ws[:, 2].max()),
+                        )
+                    )
+
+    def _support_top_z(self, x: float, y: float) -> float:
+        top = 0.0
+        for min_x, max_x, min_y, max_y, top_z in self._support_boxes:
+            if min_x <= x <= max_x and min_y <= y <= max_y:
+                top = max(top, top_z)
+        return top
 
     def _require_pad(self, handle: PadHandle) -> _Pad:
         pad = self._pad_by_handle.get(handle)
@@ -787,6 +906,8 @@ class UipcScene:
             pose_xyzw=np.array(state.object_pose[index], dtype=np.float64, copy=True),
             valid=bool(state.object_valid[index]),
             vertices=vertices,
+            strain=float(state.object_strain[index]),
+            fracture_code=int(state.object_fractured[index]),
         )
 
     def object_surfaces(self) -> dict[ObjectHandle, ObjectSurface]:
@@ -873,7 +994,145 @@ class UipcScene:
             for surface in self.pad_surfaces().values()
         ]
 
+    def _capture_dynamic_state(
+        self,
+    ) -> tuple[list[NDArray[np.float64]], dict[str, NDArray[np.float64]]]:
+        pad_positions = [
+            np.asarray(pad.slot.geometry().positions().view(), dtype=np.float64)
+            .reshape(-1, 3)
+            .copy()
+            for pad in self._pads
+        ]
+        obj_states: dict[str, NDArray[np.float64]] = {}
+        for obj in self._objects:
+            if obj.cfg.fixed:
+                continue
+            geom = obj.slot.geometry()
+            if obj.cfg.constitution == "fem":
+                obj_states[obj.cfg.name] = (
+                    np.asarray(geom.positions().view(), dtype=np.float64)
+                    .reshape(-1, 3)
+                    .copy()
+                )
+            else:
+                obj_states[obj.cfg.name] = (
+                    np.asarray(geom.transforms().view(), dtype=np.float64)
+                    .reshape(-1, 4, 4)[0]
+                    .copy()
+                )
+        return pad_positions, obj_states
+
+    def _fracture_object(
+        self,
+        parent_obj: _Object,
+        monitor: _FractureMonitor,
+        live_T: NDArray[np.float64],
+        pre_snapshot: tuple[list[NDArray[np.float64]], dict[str, NDArray[np.float64]]],
+        code: int,
+    ) -> None:
+        dt = float(self.cfg.dt_s)
+        pad_prev, obj_prev = pre_snapshot
+        pre_parent = obj_prev.get(parent_obj.cfg.name, live_T)
+        parent_vel = (live_T - pre_parent) / dt
+
+        parent_geom = parent_obj.slot.geometry()
+        _view(parent_geom.transforms())[:] = _translate(*monitor.cfg.park_pos)
+        _view(parent_geom.instances().find(_builtin.is_fixed))[0] = 1
+
+        built = {obj.cfg.name: obj for obj in self._objects}
+        shard_set = set(monitor.cfg.shards)
+        for shard_name in monitor.cfg.shards:
+            shard_obj = built[shard_name]
+            shard_geom = shard_obj.slot.geometry()
+            _view(shard_geom.transforms())[:] = live_T
+            _view(shard_geom.instances().find(_builtin.is_fixed))[0] = 0
+
+        temp_vels: list[tuple[Any, Any, NDArray[np.float64] | None]] = []
+
+        def attach_vel(
+            collection: Any,
+            target_vel: NDArray[np.float64],
+            default: NDArray[np.float64],
+        ) -> None:
+            slot = collection.find("velocity")
+            if slot is None:
+                slot = collection.create("velocity", default)
+                original: NDArray[np.float64] | None = None
+            else:
+                original = np.asarray(slot.view(), dtype=np.float64).copy()
+            _view(slot)[:] = target_vel
+            temp_vels.append((collection, slot, original))
+
+        for pad, prev_pts in zip(self._pads, pad_prev, strict=True):
+            pad_geom = pad.slot.geometry()
+            curr_pts = (
+                np.asarray(pad_geom.positions().view(), dtype=np.float64)
+                .reshape(-1, 3)
+            )
+            v_pad = ((curr_pts - prev_pts) / dt)[:, :, None]
+            attach_vel(pad_geom.vertices(), v_pad, np.zeros((3, 1), dtype=np.float64))
+
+        for obj in self._objects:
+            if obj.cfg.fixed:
+                continue
+            geom = obj.slot.geometry()
+            if obj.cfg.constitution == "fem":
+                curr_v = (
+                    np.asarray(geom.positions().view(), dtype=np.float64)
+                    .reshape(-1, 3)
+                )
+                prev_v = obj_prev.get(obj.cfg.name, curr_v)
+                vel_v = ((curr_v - prev_v) / dt)[:, :, None]
+                attach_vel(geom.vertices(), vel_v, np.zeros((3, 1), dtype=np.float64))
+            else:
+                if obj is parent_obj:
+                    vel_m = np.zeros((1, 4, 4), dtype=np.float64)
+                elif obj.cfg.name in shard_set:
+                    vel_m = parent_vel[None, :, :]
+                elif obj.cfg.dormant:
+                    continue
+                else:
+                    curr_m = (
+                        np.asarray(geom.transforms().view(), dtype=np.float64)
+                        .reshape(-1, 4, 4)[0]
+                    )
+                    prev_m = obj_prev.get(obj.cfg.name, curr_m)
+                    vel_m = ((curr_m - prev_m) / dt)[None, :, :]
+                attach_vel(geom.instances(), vel_m, np.zeros((4, 4), dtype=np.float64))
+
+        try:
+            if self._workspace:
+                sub_root = Path(self._workspace) / f"fracture_{self.seq + 1}"
+                shutil.rmtree(sub_root, ignore_errors=True)
+                sub_root.mkdir(parents=True, exist_ok=True)
+                engine = _Engine("cuda", str(sub_root))
+                world = _World(engine)
+                world.init(self.scene)
+                if not world.is_valid():
+                    raise RuntimeError(
+                        f"fracture world invalid; inspect {sub_root}/sanity_check"
+                    )
+                world.retrieve()
+                self.engine = engine
+                self.world = world
+                self.contact_feature = world.features().find(_ContactSystemFeature)
+        finally:
+            for collection, slot, original in temp_vels:
+                if original is None:
+                    if hasattr(collection, "destroy"):
+                        collection.destroy("velocity")
+                else:
+                    _view(slot)[:] = original
+        monitor.fracture_code = code
+
     def step(self, sample: FingerSample) -> None:
+        self._step_count += 1
+        has_intact_monitor = any(
+            m.fracture_code == FRACTURE_NONE for m in self._fracture_monitors.values()
+        )
+        pre_snapshot = (
+            self._capture_dynamic_state() if has_intact_monitor else None
+        )
         for pad in self._pads:
             link = sample.left_T if pad.side == "left" else sample.right_T
             if pad.first_link is None:
@@ -891,6 +1150,58 @@ class UipcScene:
             aim[:] = motion @ finger.B0
         self.world.advance()
         self.world.retrieve()
+
+        if pre_snapshot is not None:
+            built = {obj.cfg.name: obj for obj in self._objects}
+            contact_band = max(
+                0.0008,
+                float(self.cfg.pads[0].material.contact_d_hat_m) * 1.6
+                if self.cfg.pads
+                else 0.0008,
+            )
+            for name, monitor in self._fracture_monitors.items():
+                if monitor.fracture_code != FRACTURE_NONE:
+                    continue
+                if self._step_count < monitor.cfg.arm_after_steps:
+                    continue
+                parent_obj = built[name]
+                live_T = _object_pose(parent_obj).copy()
+                if monitor.ref_F_inv is None:
+                    monitor.ref_F_inv = np.asarray(
+                        np.linalg.inv(live_T[:3, :3]), dtype=np.float64
+                    )
+                ref_F_inv = monitor.ref_F_inv
+                assert ref_F_inv is not None
+                strain = von_mises_strain(live_T[:3, :3] @ ref_F_inv)
+                monitor.strain = strain
+                live_verts = _transform_points(live_T, parent_obj.rest_surface)
+                center = live_verts.mean(axis=0)
+                vel_z = (
+                    0.0
+                    if monitor.prev_center is None
+                    else float(
+                        (center[2] - monitor.prev_center[2]) / float(self.cfg.dt_s)
+                    )
+                )
+                support_z = self._support_top_z(float(center[0]), float(center[1]))
+                gap = float(live_verts[:, 2].min() - support_z)
+                upward_contact = bool(
+                    gap <= contact_band
+                    and monitor.prev_center is not None
+                    and vel_z >= monitor.prev_vel_z - 1e-4
+                )
+                incoming_speed = max(0.0, -monitor.prev_vel_z)
+                impact_break = monitor.impact.advance(
+                    incoming_speed, upward_contact, gap
+                )
+                monitor.prev_center = center.copy()
+                monitor.prev_vel_z = vel_z
+                if impact_break or strain >= monitor.cfg.fracture_strain:
+                    code = FRACTURE_IMPACT if impact_break else FRACTURE_SQUEEZE
+                    self._fracture_object(
+                        parent_obj, monitor, live_T, pre_snapshot, code
+                    )
+
         self._last_state = self._state(sample, advance=True)
 
     def _state(self, sample: FingerSample, *, advance: bool) -> TactileState:
@@ -904,6 +1215,8 @@ class UipcScene:
         )
         object_surface_n_vertices = np.zeros((MAX_FEM_OBJECTS,), dtype=np.int32)
         object_surface_slot = np.full((MAX_OBJECTS,), -1, dtype=np.int32)
+        object_strain = np.zeros((MAX_OBJECTS,), dtype=np.float32)
+        object_fractured = np.zeros((MAX_OBJECTS,), dtype=np.uint8)
         fem_live_surfaces: dict[str, NDArray[np.float64]] = {}
         fem_live_T: dict[str, NDArray[np.float64]] = {}
         built = {obj.cfg.name: obj for obj in self._objects}
@@ -911,6 +1224,10 @@ class UipcScene:
             obj = built.get(obj_cfg.name)
             if obj is None:
                 continue
+            monitor = self._fracture_monitors.get(obj.cfg.name)
+            if monitor is not None:
+                object_strain[index] = np.float32(monitor.strain)
+                object_fractured[index] = np.uint8(monitor.fracture_code)
             if obj.cfg.constitution == "fem":
                 published_obj = _published_fem_surface(
                     obj.slot.geometry(), max_vertices=MAX_FEM_VERTS
@@ -1052,6 +1369,8 @@ class UipcScene:
             object_surface_vertices=object_surface_vertices,
             object_surface_n_vertices=object_surface_n_vertices,
             object_surface_slot=object_surface_slot,
+            object_strain=object_strain,
+            object_fractured=object_fractured,
         )
 
     def close(self) -> None:
@@ -1214,6 +1533,7 @@ def build_scene(
         _abd=abd,
         _snh=snh,
         _soft=soft,
+        _workspace=str(root),
     )
     for pad_cfg in cfg.pads:
         manager.register_pad(pad_cfg)

@@ -51,7 +51,7 @@ Yifan Wu<sup>1,*</sup>, Qin Li<sup>3,*</sup>, Nan Min<sup>1,*</sup>, Guojin Zhon
 
 | Simulation tasks (UIPC) | Embodied setups | Tactile sensor types | Runtime architecture |
 | :---: | :---: | :---: | :---: |
-| **9** | **4** | **3** | **Isaac Sim 6.1 / Lab 3.0 + UIPC** |
+| **10** | **4** | **3** | **Isaac Sim 6.1 / Lab 3.0 + UIPC** |
 
 - **Process-isolated UIPC tactile physics:** `openvitac_tactile` runs soft-body contact physics (`pyuipc`) in an isolated worker alongside Isaac Lab / PhysX, driving **GsMini**, **XenseWS**, and **Neote** sensors across **Franka Panda** and **Robotiq 2F-85** grippers.
 - **Unified task & policy interface:** Deterministic seeding, domain randomization, scripted experts, compact RGB-JPEG HDF5 v2 recording, custom Python policies, and built-in **OpenPI / OpenVTLA WebSocket** evaluation share one CLI (`openvitac`).
@@ -68,12 +68,13 @@ Yifan Wu<sup>1,*</sup>, Qin Li<sup>3,*</sup>, Nan Min<sup>1,*</sup>, Guojin Zhon
 
 </details>
 
-Nine UIPC-ported manipulation tasks are registered in [`openvitac_tasks`](packages/tasks/src/openvitac_tasks/):
+Ten UIPC-ported manipulation tasks are registered in [`openvitac_tasks`](packages/tasks/src/openvitac_tasks/):
 
 | Category | Tasks |
 | :--- | :--- |
 | **Property perception** | `weight_classification`, `hardness_classification`, `roughness_classification`, `roughness_guided_regrasp`, `empty_can_selection` |
 | **Contact-rich** | `gear_assembly`, `pull_drawer` |
+| **Fragility-aware** | `grasp_chip` |
 | **Precision insertion** | `insert_USB`, `insert_block` |
 
 ### Four Embodiment × Sensor Combinations
@@ -194,7 +195,7 @@ OpenViTac/
 │   ├── spec/        # Pure-data embodiment, sensor, tool, and scene specs
 │   ├── tactile/     # Process-isolated UIPC soft-body tactile worker & client
 │   ├── sim/         # Isaac Sim / Lab scene builder, Env wrapper, optical renderers
-│   ├── tasks/       # Nine benchmark tasks, motion primitives, and scripted experts
+│   ├── tasks/       # Ten benchmark tasks, motion primitives, and scripted experts
 │   ├── data/        # HDF5 v2 reader/writer with RGB-JPEG image encoding
 │   └── cli/         # `openvitac` CLI (tasks, collect, eval, sample-seeds) & OpenPI client
 ├── examples/

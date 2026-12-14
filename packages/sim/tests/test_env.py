@@ -14,7 +14,9 @@ from unittest import mock
 import numpy as np
 
 from openvitac_sim import Env, StepLimitExceeded, steps_for_timeout
+from openvitac_sim.env import FRACTURE_AFTERMATH_STEPS
 from openvitac_spec import ToolGeometry
+from openvitac_tactile.observation import ObjectObservation, TactileObservation
 from openvitac_tasks import TASKS
 
 
@@ -93,6 +95,7 @@ class _FakeEnvScene:
         self.arm = _FakeArm()
         self.closed = False
         self.steps = 0
+        self.tactile: TactileObservation | None = None
         self.logger: Any = None
         self.cameras = {cam.prim_path: cam.role for cam in spec.cameras}
 
@@ -123,6 +126,12 @@ class _FakeEnvScene:
     def object_pose(self, _prim_path: str) -> Any:
         return (0.4, 0.0, 0.05), (0.0, 0.0, 0.0, 1.0)
 
+    def object_strain(self, _prim_path: str) -> float:
+        return 0.0
+
+    def object_fractured(self, _prim_path: str) -> bool:
+        return False
+
     def warmup(self, _steps: int) -> None:
         pass
 
@@ -138,7 +147,7 @@ class _FakeEnvScene:
             joint_pos=np.zeros(9, dtype=np.float32),
             joint_vel=np.zeros(9, dtype=np.float32),
             action=np.zeros(9, dtype=np.float32),
-            tactile=None,
+            tactile=self.tactile,
             physics_step=self.steps,
         )
 
@@ -262,6 +271,50 @@ class EnvUnitTests(unittest.TestCase):
         scene.close()
         scene.close()
         self.assertEqual(events, ["bridge_close", "sim_stop", "sim_clear"])
+
+    def test_fracture_runs_aftermath_steps_then_terminates(self) -> None:
+        task = TASKS["weight_classification"]
+        scenes: list[_FakeEnvScene] = []
+
+        def fake_scene_factory(*args: Any, **kwargs: Any) -> _FakeEnvScene:
+            sc = _FakeEnvScene(*args, **kwargs)
+            scenes.append(sc)
+            return sc
+
+        fake_sim_cfg = cast(Any, SimpleNamespace(dt=1.0 / 120.0))
+        with (
+            mock.patch("openvitac_sim.env._seed_runtime", side_effect=lambda s: s),
+            mock.patch("openvitac_sim.scene.Scene", side_effect=fake_scene_factory),
+            Env(task, fake_sim_cfg, max_steps=500) as env,
+        ):
+            env.reset(seed=0)
+            scenes[0].tactile = TactileObservation(
+                seq=1,
+                finger_seq=1,
+                physx_step=1,
+                objects={
+                    "chip": ObjectObservation(
+                        name="chip",
+                        pose_xyzw=np.zeros(7, dtype=np.float32),
+                        valid=True,
+                        strain=0.001,
+                        fractured=True,
+                        fracture_reason="squeeze",
+                    )
+                },
+            )
+            first = env.step(np.zeros(8, dtype=np.float32))
+            self.assertFalse(first.success)
+            self.assertFalse(first.terminated)
+            self.assertEqual(first.info.get("fracture_reason"), "squeeze")
+            for _ in range(FRACTURE_AFTERMATH_STEPS - 1):
+                mid = env.step(np.zeros(8, dtype=np.float32))
+                self.assertFalse(mid.success)
+                self.assertFalse(mid.terminated)
+            final = env.step(np.zeros(8, dtype=np.float32))
+            self.assertFalse(final.success)
+            self.assertTrue(final.terminated)
+            self.assertFalse(final.truncated)
 
 
 if __name__ == "__main__":

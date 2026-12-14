@@ -6,6 +6,7 @@ from typing import Any, cast
 
 from openvitac_tactile.config import (
     FallbackCfg,
+    FractureCfg,
     JointCfg,
     ObjectCfg,
     PadCfg,
@@ -250,6 +251,36 @@ class ConfigTests(unittest.TestCase):
             ).validate()
         with self.assertRaises(ValueError):
             JointCfg("j", "a", "b", "revolute", (0.0, 0.0, 0.0), limits=(1.0, 0.0))
+
+    def test_fracture_cfg_and_dormant_validation_round_trip(self) -> None:
+        from openvitac_tactile.worker import _cfg_from_request
+
+        shard = ObjectCfg("shard_0", "/World/actors/shard_0", dormant=True)
+        chip = ObjectCfg(
+            "chip",
+            "/World/actors/chip",
+            kappa_mpa=150.0,
+            contact_object=True,
+            fracture=FractureCfg(
+                shards=("shard_0",),
+                fracture_strain=0.0008,
+                critical_impact_speed_mps=0.09,
+            ),
+        )
+        cfg = TactileCfg(pads=(pad("left"),), objects=(chip, shard))
+        cfg.validate()
+        parsed = _cfg_from_request({"config": asdict(cfg)})
+        assert parsed is not None
+        self.assertEqual(parsed.objects[0].fracture, chip.fracture)
+        self.assertTrue(parsed.objects[1].dormant)
+
+        with self.assertRaisesRegex(ValueError, "dormant"):
+            TactileCfg(
+                pads=(pad("left"),),
+                objects=(chip, replace(shard, dormant=False)),
+            ).validate()
+        with self.assertRaisesRegex(ValueError, "dormant requires"):
+            ObjectCfg("bad", "/World/bad", fixed=True, dormant=True)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ from .client import (
 from .config import (
     DEFAULT_UIPC_WORKSPACE,
     FallbackCfg,
+    FractureCfg,
     ObjectCfg,
     PadCfg,
     PadFrameCfg,
@@ -44,6 +45,7 @@ __all__ = [
     "MAX_PAD_VERTS",
     "FallbackCfg",
     "FingerSample",
+    "FractureCfg",
     "ObjectCfg",
     "ObjectObservation",
     "PadCfg",

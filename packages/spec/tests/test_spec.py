@@ -577,6 +577,50 @@ class ActorHandleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one path segment"):
             Actor("block.usd", "/World/actors/block", authority="uipc", name="a/b")
 
+    def test_kappa_mpa_and_fracture_spec_validation(self) -> None:
+        from openvitac_spec import FractureSpec
+
+        shard = Actor("shard.usd", "/World/actors/shard_0", authority="uipc")
+        chip = Actor(
+            "chip.usd",
+            "/World/actors/chip",
+            authority="uipc",
+            kappa_mpa=150.0,
+            fracture=FractureSpec(
+                shard_prims=("/World/actors/shard_0",),
+                fracture_strain=0.0008,
+                critical_impact_speed_mps=0.09,
+            ),
+        )
+        scene = _scene(actors=(chip, shard))
+        self.assertEqual(scene.actors[0].kappa_mpa, 150.0)
+        with self.assertRaisesRegex(ValueError, "kappa_mpa"):
+            Actor("x.usd", "/World/actors/x", authority="uipc", kappa_mpa=0.0)
+        with self.assertRaisesRegex(ValueError, "kappa_mpa"):
+            Actor(
+                "x.usd",
+                "/World/actors/x",
+                authority="uipc",
+                constitution="fem",
+                youngs_mpa=0.1,
+                poisson=0.45,
+                kappa_mpa=100.0,
+            )
+        with self.assertRaisesRegex(ValueError, "matches no SceneSpec.actors"):
+            _scene(actors=(chip,))
+        with self.assertRaisesRegex(ValueError, "cannot declare itself"):
+            bad_self = Actor(
+                "chip.usd",
+                "/World/actors/chip",
+                authority="uipc",
+                fracture=FractureSpec(
+                    shard_prims=("/World/actors/chip",),
+                    fracture_strain=0.0008,
+                    critical_impact_speed_mps=0.09,
+                ),
+            )
+            _scene(actors=(bad_self,))
+
 
 if __name__ == "__main__":
     unittest.main()

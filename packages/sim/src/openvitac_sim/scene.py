@@ -1456,6 +1456,22 @@ class Scene:
             values[6],
         )
 
+    def object_strain(self, prim_name: str) -> float:
+        """Latest tactile ABD relative von Mises strain for ``prim_name``."""
+        if self._tactile_state is None:
+            return 0.0
+        leaf = prim_name.rsplit("/", 1)[-1]
+        obs = self._tactile_state.objects.get(leaf)
+        return float(obs.strain) if obs is not None else 0.0
+
+    def object_fractured(self, prim_name: str) -> bool:
+        """Whether ``prim_name`` has fractured on the UIPC tactile solver."""
+        if self._tactile_state is None:
+            return False
+        leaf = prim_name.rsplit("/", 1)[-1]
+        obs = self._tactile_state.objects.get(leaf)
+        return bool(obs.fractured) if obs is not None else False
+
     def _update_actors(self) -> None:
         self._arm.robot.update(self._dt)
         for actor in self._rigids.values():

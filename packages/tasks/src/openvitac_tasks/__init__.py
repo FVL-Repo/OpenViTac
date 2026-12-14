@@ -1,7 +1,7 @@
 """openvitac_tasks: prefabricated task specs and the task registry.
 
 Pure data only: no isaaclab, pxr, pyuipc, or sim imports.  Registry names align
-with the paper abbreviations; class-B tasks (ECS/GC) remain out of scope.
+with the paper abbreviations.
 """
 
 from .base import (
@@ -26,6 +26,7 @@ from .expert import (
 from .prefabricated import TASKS, TaskName
 from .tasks import (
     GearAssembly,
+    GraspChip,
     HardnessClassification,
     InsertBlock,
     InsertUsb,
@@ -43,6 +44,7 @@ __all__ = [
     "ExpertPolicy",
     "ExpertWorld",
     "GearAssembly",
+    "GraspChip",
     "GripperHandle",
     "HardnessClassification",
     "InsertBlock",
