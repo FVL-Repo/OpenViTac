@@ -27,12 +27,12 @@
 </p>
 
 <p align="center">
-  <a href="docs/media/teaser.png"><img src="docs/media/teaser.png" width="100%" alt="OpenViTac overview: paired simulation and real-world tasks, three sensor types, and comparative policy evaluation."></a>
+  <a href="docs/media/teaser.png"><img src="docs/media/teaser.png" width="100%" alt="OpenViTac overview: paired simulation and real-world tasks, four tactile capabilities, three sensor types, and comparative policy evaluation."></a>
   <br>
-  <sub>One benchmark. Paired simulation and reality. Tactile-rich manipulation.</sub>
+  <sub>One benchmark. Paired simulation and reality. Four dimensions of touch.</sub>
 </p>
 
-**OpenViTac** is a visuo-tactile manipulation benchmark for evaluating robot policies across UIPC-backed soft-body simulation and the real world. It brings physical-property perception, sustained contact, and precision insertion into a shared evaluation framework for **VLA**, **WAM**, and **VTLA** policies.
+**OpenViTac** is a visuo-tactile manipulation benchmark for evaluating robot policies across UIPC-backed soft-body simulation and the real world. It brings physical-property perception, fragile objects, sustained contact, and precision insertion into a shared evaluation framework for **VLA**, **WAM**, and **VTLA** policies.
 
 Building on the benchmark, **OpenVTLA** adapts a pretrained vision-language-action model to touch through a temporally aware tactile encoder and token-level integration.
 
@@ -49,11 +49,11 @@ Yifan Wu<sup>1,*</sup>, Qin Li<sup>3,*</sup>, Nan Min<sup>1,*</sup>, Guojin Zhon
 
 ## Highlights
 
-| Simulation tasks (UIPC) | Embodied setups | Tactile sensor types | Runtime architecture |
-| :---: | :---: | :---: | :---: |
-| **10** | **4** | **3** | **Isaac Sim 6.1 / Lab 3.0 + UIPC** |
+| Simulation tasks (UIPC) | Tactile capabilities | Embodied setups | Tactile sensor types | Runtime architecture |
+| :---: | :---: | :---: | :---: | :---: |
+| **10** | **4** | **4** | **3** | **Isaac Sim 6.1 / Lab 3.0 + UIPC** |
 
-- **Process-isolated UIPC tactile physics:** `openvitac_tactile` runs soft-body contact physics (`pyuipc`) in an isolated worker alongside Isaac Lab / PhysX, driving **GsMini**, **XenseWS**, and **Neote** sensors across **Franka Panda** and **Robotiq 2F-85** grippers.
+- **Process-isolated UIPC tactile physics:** `openvitac_tactile` runs soft-body contact and fragile-object fracture physics (`pyuipc`) in an isolated worker alongside Isaac Lab / PhysX, driving **GsMini**, **XenseWS**, and **Neote** sensors across **Franka Panda** and **Robotiq 2F-85** grippers.
 - **Unified task & policy interface:** Deterministic seeding, domain randomization, scripted experts, compact RGB-JPEG HDF5 v2 recording, custom Python policies, and built-in **OpenPI / OpenVTLA WebSocket** evaluation share one CLI (`openvitac`).
 - **End-to-end training & serving:** [`examples/training/`](examples/training/) provides dataset conversion, OpenVTLA / π₀.₅ fine-tuning, and WebSocket serving; [`examples/policies/`](examples/policies/) provides ready-to-run adapters and mock servers.
 
@@ -63,19 +63,19 @@ Yifan Wu<sup>1,*</sup>, Qin Li<sup>3,*</sup>, Nan Min<sup>1,*</sup>, Guojin Zhon
 <summary><strong>View the capability taxonomy</strong></summary>
 
 <p align="center">
-  <img src="docs/media/capability_taxonomy.png" width="760" alt="Taxonomy of tactile capabilities and benchmark tasks.">
+  <img src="docs/media/capability_taxonomy.png" width="760" alt="Taxonomy of the four tactile capabilities and their benchmark tasks.">
 </p>
 
 </details>
 
-Ten UIPC-ported manipulation tasks are registered in [`openvitac_tasks`](packages/tasks/src/openvitac_tasks/):
+Ten UIPC-ported manipulation tasks across four complementary tactile capabilities are registered in [`openvitac_tasks`](packages/tasks/src/openvitac_tasks/):
 
-| Category | Tasks |
-| :--- | :--- |
-| **Property perception** | `weight_classification`, `hardness_classification`, `roughness_classification`, `roughness_guided_regrasp`, `empty_can_selection` |
-| **Contact-rich** | `gear_assembly`, `pull_drawer` |
-| **Fragility-aware** | `grasp_chip` |
-| **Precision insertion** | `insert_USB`, `insert_block` |
+| Capability | What it tests | Tasks |
+| :--- | :--- | :--- |
+| **Property perception** | Infer physical properties that are visually ambiguous | `weight_classification`, `hardness_classification`, `roughness_classification`, `roughness_guided_regrasp`, `empty_can_selection` |
+| **Fragility-aware** | Regulate contact without damaging delicate objects | `grasp_chip` |
+| **Contact-rich** | Maintain effective contact during manipulation | `gear_assembly`, `pull_drawer` |
+| **Precision manipulation** | Align and insert under tight geometric tolerances | `insert_USB`, `insert_block` |
 
 ### Four Embodiment × Sensor Combinations
 
@@ -139,6 +139,10 @@ uv run openvitac collect insert_USB --seed 0 --out output
 # Multi-seed batch with Robotiq 2F-85 + XenseWS
 uv run openvitac collect gear_assembly --seeds 0..9 \
   --embodiment franka_robotiq_xense --sensor xense_ws --out output
+
+# Fragility-aware potato-chip handling with Panda + XenseWS
+uv run openvitac collect grasp_chip --seed 0 \
+  --embodiment franka_panda_xense --sensor xense_ws --out output
 
 # Neote particle + dense force-field streams
 uv run openvitac collect weight_classification --episodes 5 \
