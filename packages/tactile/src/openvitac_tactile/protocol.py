@@ -60,6 +60,10 @@ FORCE_KIND_NONE = 0
 FORCE_KIND_CONTACT_GRADIENT = 1
 FORCE_KIND_NET_FORCE = 2
 
+FRACTURE_NONE = 0
+FRACTURE_SQUEEZE = 1
+FRACTURE_IMPACT = 2
+
 STATE_SLOT_DTYPE = np.dtype(
     [
         ("object_T", "<f8", (MAX_OBJECTS, 4, 4)),
@@ -79,6 +83,8 @@ STATE_SLOT_DTYPE = np.dtype(
         ("object_surface_vertices", "<f4", (MAX_FEM_OBJECTS, MAX_FEM_VERTS, 3)),
         ("object_surface_n_vertices", "<i4", (MAX_FEM_OBJECTS,)),
         ("object_surface_slot", "<i4", (MAX_OBJECTS,)),
+        ("object_strain", "<f4", (MAX_OBJECTS,)),
+        ("object_fractured", "u1", (MAX_OBJECTS,)),
         ("finger_seq", "<i8"),
         ("physx_step", "<i8"),
         ("timestamp_us", "<i8"),
@@ -138,6 +144,12 @@ class TactileState:
     object_surface_slot: NDArray[np.int32] = field(
         default_factory=lambda: np.full((MAX_OBJECTS,), -1, dtype=np.int32)
     )
+    object_strain: NDArray[np.float32] = field(
+        default_factory=lambda: np.zeros((MAX_OBJECTS,), dtype=np.float32)
+    )
+    object_fractured: NDArray[np.uint8] = field(
+        default_factory=lambda: np.zeros((MAX_OBJECTS,), dtype=np.uint8)
+    )
 
 
 def header(shm_buf: ShmBuffer) -> NDArray[Any]:
@@ -180,6 +192,8 @@ def _state_checksum(rec: NDArray[Any]) -> float:
         + np.nansum(rec["pad_contact_min_sd_mm"], dtype=np.float64)
         + np.nansum(rec["pad_contact_vertices"], dtype=np.float64)
         + np.nansum(rec["object_surface_vertices"], dtype=np.float64)
+        + np.nansum(rec["object_strain"], dtype=np.float64)
+        + float(np.sum(rec["object_fractured"], dtype=np.float64))
     )
 
 
@@ -261,6 +275,8 @@ def write_state(
     rec["object_surface_vertices"][0] = state.object_surface_vertices
     rec["object_surface_n_vertices"][0] = state.object_surface_n_vertices
     rec["object_surface_slot"][0] = state.object_surface_slot
+    rec["object_strain"][0] = state.object_strain
+    rec["object_fractured"][0] = state.object_fractured
     rec["finger_seq"][0] = state.finger_seq
     rec["physx_step"][0] = state.physx_step
     rec["timestamp_us"][0] = state.timestamp_us
@@ -325,6 +341,8 @@ def read_state(shm_buf: ShmBuffer, last_seq: int = 0) -> TactileState | None:
             object_surface_slot=np.array(
                 rec["object_surface_slot"][0], dtype=np.int32
             ),
+            object_strain=np.array(rec["object_strain"][0], dtype=np.float32),
+            object_fractured=np.array(rec["object_fractured"][0], dtype=np.uint8),
         )
     return None
 
@@ -345,3 +363,11 @@ def force_kind_code(name: str) -> int:
     if name == "none":
         return FORCE_KIND_NONE
     raise ValueError(f"unknown force_kind {name!r}")
+
+
+def fracture_reason_name(code: int) -> Literal["", "squeeze", "impact"]:
+    if code == FRACTURE_SQUEEZE:
+        return "squeeze"
+    if code == FRACTURE_IMPACT:
+        return "impact"
+    return ""

@@ -14,7 +14,13 @@ from typing import Any
 
 import numpy as np
 
-from openvitac_tactile.config import ObjectCfg, TactileCfg
+from openvitac_tactile.config import FractureCfg, ObjectCfg, TactileCfg
+from openvitac_tactile.protocol import (
+    FRACTURE_IMPACT,
+    FRACTURE_NONE,
+    FRACTURE_SQUEEZE,
+    FingerSample,
+)
 
 _MPA = 1.0e6
 
@@ -37,9 +43,14 @@ class _Collection:
         return None if array is None else _Slot(array)
 
     def create(self, name: str, default: Any) -> _Slot:
-        array = np.full(self._geometry.count, default, dtype=np.int64)
+        n = 1 if self._kind == "instance" else self._geometry.count
+        arr = np.asarray(default)
+        array = np.broadcast_to(arr, (n, *arr.shape)).copy()
         self._geometry.attrs[self._kind, name] = array
         return _Slot(array)
+
+    def destroy(self, name: str) -> None:
+        self._geometry.attrs.pop((self._kind, name), None)
 
 
 class _Triangles:
@@ -141,6 +152,14 @@ class _FakeObjects:
         return _FakeObject()
 
 
+class _FakeWorld:
+    def advance(self) -> None:
+        pass
+
+    def retrieve(self) -> None:
+        pass
+
+
 class _FakeScene:
     def objects(self) -> _FakeObjects:
         return _FakeObjects()
@@ -235,6 +254,8 @@ import openvitac_tactile  # ruff: ignore[module-import-not-at-top-of-file]
 import openvitac_tactile.uipc_scene as _scene_module  # ruff: ignore[module-import-not-at-top-of-file]
 
 UipcScene = _scene_module.UipcScene
+SupportImpactTracker = _scene_module.SupportImpactTracker
+von_mises_strain = _scene_module.von_mises_strain
 _object_pose = _scene_module._object_pose
 _rigid_transform = _scene_module._rigid_transform
 
@@ -263,7 +284,7 @@ class UipcObjectConstitutionTests(unittest.TestCase):
         element = _Recorder()
         scene = UipcScene(
             cfg=TactileCfg(objects=objects),
-            world=object(),
+            world=_FakeWorld(),
             engine=object(),
             scene=_FakeScene(),
             _element=element,
@@ -363,6 +384,113 @@ class UipcObjectConstitutionTests(unittest.TestCase):
         T = _rigid_transform(source, target)
         np.testing.assert_allclose(T[:3, :3], R, atol=1e-12)
         np.testing.assert_allclose(T[:3, 3], t, atol=1e-12)
+
+    def test_von_mises_strain_rotation_invariance_and_stretch(self) -> None:
+        angle = math.radians(42.0)
+        R = np.array(
+            [
+                [math.cos(angle), -math.sin(angle), 0.0],
+                [math.sin(angle), math.cos(angle), 0.0],
+                [0.0, 0.0, 1.0],
+            ]
+        )
+        self.assertAlmostEqual(von_mises_strain(R), 0.0, places=12)
+        F_stretch = np.diag([1.001, 1.0, 1.0]) @ R
+        self.assertGreater(von_mises_strain(F_stretch), 0.0008)
+
+    def test_support_impact_tracker_arms_in_flight_and_triggers_on_impact(self) -> None:
+        tracker = SupportImpactTracker(critical_speed_mps=0.09, contact_zone_m=0.002)
+        self.assertFalse(tracker.advance(0.15, True, 0.001))
+        self.assertFalse(tracker.advance(0.20, False, 0.010))
+        self.assertTrue(tracker.flight_armed)
+        self.assertTrue(tracker.advance(0.10, True, 0.0005))
+        self.assertFalse(tracker.flight_armed)
+        self.assertFalse(tracker.advance(0.20, True, 0.0005))
+
+    def test_squeeze_fracture_parks_parent_and_activates_shards(self) -> None:
+        shard = ObjectCfg("shard_0", "/World/shard_0", dormant=True)
+        chip = ObjectCfg(
+            "chip",
+            "/World/chip",
+            kappa_mpa=150.0,
+            fracture=FractureCfg(
+                shards=("shard_0",),
+                fracture_strain=0.0008,
+                critical_impact_speed_mps=0.09,
+                park_pos=(0.46, -1.10, 0.45),
+                arm_after_steps=0,
+            ),
+        )
+        scene, _abd, _snh, _element = self._scene((chip, shard))
+        h_chip = scene.register_object(chip)
+        h_shard = scene.register_object(shard)
+        scene.complete_registration()
+
+        parent_obj = scene._objects[0]
+        shard_obj = scene._objects[1]
+        self.assertEqual(
+            int(shard_obj.slot.geometry().attrs["instance", "is_fixed"][0]), 1
+        )
+        self.assertEqual(
+            int(parent_obj.slot.geometry().attrs["instance", "is_fixed"][0]), 0
+        )
+
+        sample = FingerSample(1, 1, np.eye(4), np.eye(4))
+        scene.step(sample)
+        self.assertEqual(scene.read_object(h_chip).fracture_code, FRACTURE_NONE)
+
+        deformed = np.eye(4, dtype=np.float64)
+        deformed[0, 0] = 1.0015
+        deformed[:3, 3] = (0.48, -0.07, 0.05)
+        parent_obj.slot.geometry().attrs["instance", "transform"][0] = deformed
+        scene.step(FingerSample(2, 2, np.eye(4), np.eye(4)))
+
+        chip_state = scene.read_object(h_chip)
+        shard_state = scene.read_object(h_shard)
+        self.assertEqual(chip_state.fracture_code, FRACTURE_SQUEEZE)
+        self.assertGreater(chip_state.strain, 0.0008)
+        self.assertEqual(
+            int(parent_obj.slot.geometry().attrs["instance", "is_fixed"][0]), 1
+        )
+        self.assertEqual(
+            int(shard_obj.slot.geometry().attrs["instance", "is_fixed"][0]), 0
+        )
+        np.testing.assert_allclose(shard_state.T, deformed, atol=1e-12)
+
+    def test_impact_fracture_triggers_on_hard_landing(self) -> None:
+        shard = ObjectCfg("shard_0", "/World/shard_0", dormant=True)
+        chip = ObjectCfg(
+            "chip",
+            "/World/chip",
+            fracture=FractureCfg(
+                shards=("shard_0",),
+                fracture_strain=0.05,
+                critical_impact_speed_mps=0.09,
+                arm_after_steps=0,
+            ),
+        )
+        scene, _abd, _snh, _element = self._scene((chip, shard))
+        h_chip = scene.register_object(chip)
+        scene.register_object(shard)
+        scene.complete_registration()
+        parent_obj = scene._objects[0]
+
+        T = np.eye(4, dtype=np.float64)
+        T[:3, 3] = (0.48, -0.07, 0.04)
+        parent_obj.slot.geometry().attrs["instance", "transform"][0] = T
+        scene.step(FingerSample(1, 1, np.eye(4), np.eye(4)))
+
+        T_drop = np.eye(4, dtype=np.float64)
+        T_drop[:3, 3] = (0.48, -0.07, 0.0154)
+        parent_obj.slot.geometry().attrs["instance", "transform"][0] = T_drop
+        scene.step(FingerSample(2, 2, np.eye(4), np.eye(4)))
+
+        T_land = np.eye(4, dtype=np.float64)
+        T_land[:3, 3] = (0.48, -0.07, 0.0155)
+        parent_obj.slot.geometry().attrs["instance", "transform"][0] = T_land
+        scene.step(FingerSample(3, 3, np.eye(4), np.eye(4)))
+
+        self.assertEqual(scene.read_object(h_chip).fracture_code, FRACTURE_IMPACT)
 
 
 if __name__ == "__main__":

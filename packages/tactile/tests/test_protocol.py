@@ -6,6 +6,8 @@ import numpy as np
 
 from openvitac_tactile.protocol import (
     FINGER_SHM_SIZE,
+    FRACTURE_IMPACT,
+    FRACTURE_SQUEEZE,
     MAX_FEM_OBJECTS,
     MAX_FEM_VERTS,
     MAX_OBJECTS,
@@ -14,6 +16,7 @@ from openvitac_tactile.protocol import (
     STATE_SHM_SIZE,
     FingerSample,
     TactileState,
+    fracture_reason_name,
     header,
     read_fingers,
     read_state,
@@ -116,6 +119,20 @@ class ProtocolTests(unittest.TestCase):
         )
         # Mutating FEM vertices must break checksum verification.
         self.assertIsNone(read_state(buf, hseq))
+
+    def test_state_roundtrip_carries_strain_and_fracture_code(self) -> None:
+        buf = bytearray(STATE_SHM_SIZE)
+        st = _state(4)
+        st.object_strain[0] = np.float32(0.00092)
+        st.object_fractured[0] = FRACTURE_SQUEEZE
+        write_state(buf, st, write_slot=0)
+        got = read_state(buf, 0)
+        assert got is not None
+        self.assertAlmostEqual(float(got.object_strain[0]), 0.00092, places=6)
+        self.assertEqual(int(got.object_fractured[0]), FRACTURE_SQUEEZE)
+        self.assertEqual(fracture_reason_name(FRACTURE_SQUEEZE), "squeeze")
+        self.assertEqual(fracture_reason_name(FRACTURE_IMPACT), "impact")
+        self.assertEqual(fracture_reason_name(0), "")
 
 
 if __name__ == "__main__":

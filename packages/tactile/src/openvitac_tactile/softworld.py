@@ -73,6 +73,8 @@ class ObjectState:
     pose_xyzw: NDArray[np.float64]
     valid: bool
     vertices: NDArray[np.float32] | None = None
+    strain: float = 0.0
+    fracture_code: int = 0
 
 
 @dataclass(frozen=True)

@@ -41,6 +41,7 @@ type ActionInput = (
 SETTLE_WINDOW = 5
 SETTLE_POS_EPS_M = 1e-4
 SETTLE_ROT_EPS_RAD = 1e-3
+FRACTURE_AFTERMATH_STEPS = 90
 
 
 class CartesianActionLike(Protocol):
@@ -258,6 +259,7 @@ class Env:
         self._randomization_meta: dict[str, float | str] = {}
         self._success_iter: Iterator[bool] | None = None
         self._steps = 0
+        self._fracture_aftermath: int | None = None
         self._closed = False
 
     @property
@@ -338,6 +340,7 @@ class Env:
         self._randomization_meta = metadata
         self._success_iter = None
         self._steps = 0
+        self._fracture_aftermath = None
         return self._build_obs(scene.read())
 
     def step(self, action: ActionInput) -> StepResult:
@@ -363,23 +366,48 @@ class Env:
             )
         scene.step()
         self._steps += 1
-        if self._evaluate_success:
-            if self._success_iter is None:
-                self._success_iter = self._task.success_iter(scene)
-            done = bool(next(self._success_iter, False))
-        else:
+        raw = scene.read()
+        obs = self._build_obs(raw)
+        fracture_reasons = (
+            [
+                o.fracture_reason or "fracture"
+                for o in raw.tactile.objects.values()
+                if o.fractured
+            ]
+            if raw.tactile is not None
+            else []
+        )
+        any_fractured = bool(fracture_reasons)
+        if any_fractured:
             done = False
-        obs = self._build_obs(scene.read())
+            if self._fracture_aftermath is None:
+                self._fracture_aftermath = FRACTURE_AFTERMATH_STEPS
+            else:
+                self._fracture_aftermath = max(0, self._fracture_aftermath - 1)
+            fracture_terminated = self._fracture_aftermath == 0
+        else:
+            if self._evaluate_success:
+                if self._success_iter is None:
+                    self._success_iter = self._task.success_iter(scene)
+                done = bool(next(self._success_iter, False))
+            else:
+                done = False
+            fracture_terminated = False
+        terminated = done or fracture_terminated
+        info: dict[str, Any] = {
+            "physics_step": obs.physics_step,
+            "timestamp_us": obs.timestamp_us,
+        }
+        if any_fractured:
+            info["fractured"] = True
+            info["fracture_reason"] = fracture_reasons[0]
         return StepResult(
             obs=obs,
             success=done,
-            terminated=done,
-            truncated=(not done) and (self._steps >= self._max_steps),
+            terminated=terminated,
+            truncated=(not terminated) and (self._steps >= self._max_steps),
             step=self._steps,
-            info={
-                "physics_step": obs.physics_step,
-                "timestamp_us": obs.timestamp_us,
-            },
+            info=info,
         )
 
     def _build_obs(self, raw: SceneObservation) -> EnvObservation:

@@ -1,0 +1,225 @@
+#usda 1.0
+(
+    defaultPrim = "chip_kitchen_decoration"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "chip_kitchen_decoration"
+{
+    def Xform "jar" (
+        prepend references = @./chip_container_visual.usda@
+    )
+    {
+        float xformOp:rotateY = -90
+        double3 xformOp:translate = (0.265, -0.1, 0.036)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY"]
+
+        def Xform "contents_0" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.007)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_1" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.014)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_2" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.021)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_3" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.028)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_4" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.035)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_5" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.042)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_6" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.049)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_7" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.056)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_8" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.063)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_9" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.07)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_10" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.07700000000000001)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_11" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.084)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_12" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.09100000000000001)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_13" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.098)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_14" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.10500000000000001)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_15" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.112)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_16" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.11900000000000001)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_17" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.126)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_18" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.133)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "contents_19" (
+            prepend references = @./fragile_chip_medium_scan_visual.usda@
+        )
+        {
+            float3 xformOp:scale = (0.94, 0.94, 0.94)
+            double3 xformOp:translate = (0, 0, 0.14)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+
+    def Xform "decorative_stack" (
+        prepend references = @./chip_spill_stack_visual.usda@
+    )
+    {
+        double3 xformOp:translate = (0.105, -0.1, 0.001)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "spilled_0" (
+        prepend references = @./fragile_chip_medium_scan_visual.usda@
+    )
+    {
+        float xformOp:rotateZ = -16.84
+        double3 xformOp:translate = (0.15, -0.155, 0.001)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+    }
+
+    def Xform "spilled_1" (
+        prepend references = @./fragile_chip_medium_scan_visual.usda@
+    )
+    {
+        float xformOp:rotateZ = 11.49
+        double3 xformOp:translate = (0.21, -0.17, 0.001)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+    }
+}
+

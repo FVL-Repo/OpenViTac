@@ -2,6 +2,7 @@
 
 from .empty_can_selection import EmptyCanSelection
 from .gear_assembly import GearAssembly
+from .grasp_chip import GraspChip
 from .hardness_classification import HardnessClassification
 from .insert_block import InsertBlock
 from .insert_USB import InsertUsb
@@ -13,6 +14,7 @@ from .weight_classification import WeightClassification
 __all__ = [
     "EmptyCanSelection",
     "GearAssembly",
+    "GraspChip",
     "HardnessClassification",
     "InsertBlock",
     "InsertUsb",

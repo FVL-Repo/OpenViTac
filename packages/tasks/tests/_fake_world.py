@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from _tool import gsmini_tool
@@ -103,9 +103,13 @@ class FakeWorld:
         on_gripper: Callable[[FakeWorld, float, float], None] | None = None,
         on_move: HeldPoseFn | None = None,
         on_apply: Callable[[FakeWorld, Action], None] | None = None,
+        strains: Mapping[str, float] | None = None,
+        fractured_actors: Iterable[str] | None = None,
     ) -> None:
         self.poses: dict[str, Pose] = dict(poses or {})
         self.params: dict[str, str | float] = dict(params or {})
+        self.strains: dict[str, float] = dict(strains or {})
+        self.fractured_actors: set[str] = set(fractured_actors or ())
         self.ee = ee_pos
         self.prev_ee = ee_pos
         self.quat = ee_quat
@@ -156,6 +160,21 @@ class FakeWorld:
             if key.rsplit("/", 1)[-1] == leaf:
                 return pose
         raise KeyError(prim_name)
+
+    def object_strain(self, prim_name: str) -> float:
+        if prim_name in self.strains:
+            return float(self.strains[prim_name])
+        leaf = prim_name.rsplit("/", 1)[-1]
+        for key, value in self.strains.items():
+            if key.rsplit("/", 1)[-1] == leaf:
+                return float(value)
+        return 0.0
+
+    def object_fractured(self, prim_name: str) -> bool:
+        if prim_name in self.fractured_actors:
+            return True
+        leaf = prim_name.rsplit("/", 1)[-1]
+        return any(key.rsplit("/", 1)[-1] == leaf for key in self.fractured_actors)
 
 
 def make_classification_world(

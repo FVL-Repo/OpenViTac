@@ -17,7 +17,7 @@ import numpy.typing as npt
 
 from openvitac_spec import Actor
 from openvitac_tactile.client import TactileRuntime
-from openvitac_tactile.config import ObjectCfg, PadCfg, TactileCfg
+from openvitac_tactile.config import FractureCfg, ObjectCfg, PadCfg, TactileCfg
 from openvitac_tactile.observation import (
     ObjectObservation,
     PadObservation,
@@ -27,6 +27,7 @@ from openvitac_tactile.protocol import (
     FingerSample,
     TactileState,
     force_kind_name,
+    fracture_reason_name,
 )
 from openvitac_tactile.softworld import (
     ObjectHandle,
@@ -122,8 +123,15 @@ def objects_from_actors(actors: Iterable[Actor]) -> tuple[ObjectCfg, ...]:
     the UIPC body's mass density; ``None`` keeps the 1e3 default, which equals
     PhysX's default density.
     """
+    actors_tuple = tuple(actors)
+    shard_names = {
+        _actor_name(prim_path)
+        for actor in actors_tuple
+        if actor.fracture is not None
+        for prim_path in actor.fracture.shard_prims
+    }
     out: list[ObjectCfg] = []
-    for actor in actors:
+    for actor in actors_tuple:
         name = _actor_name(actor.prim_path)
         if actor.uipc_fixed_boxes or actor.uipc_fixed_mesh is not None:
             out.append(
@@ -163,6 +171,9 @@ def objects_from_actors(actors: Iterable[Actor]) -> tuple[ObjectCfg, ...]:
                 prim_path=actor.prim_path,
                 authority=actor.authority,
                 constitution=actor.constitution,
+                kappa_mpa=(
+                    actor.kappa_mpa if actor.kappa_mpa is not None else 100.0
+                ),
                 youngs_mpa=actor.youngs_mpa,
                 poisson=actor.poisson,
                 density_kg_m3=(
@@ -171,6 +182,24 @@ def objects_from_actors(actors: Iterable[Actor]) -> tuple[ObjectCfg, ...]:
                 mesh_path=mesh_path,
                 usd_path=actor.usd or None,
                 contact_object=actor.contact_object,
+                dormant=(name in shard_names),
+                fracture=(
+                    FractureCfg(
+                        shards=tuple(
+                            _actor_name(prim_path)
+                            for prim_path in actor.fracture.shard_prims
+                        ),
+                        fracture_strain=actor.fracture.fracture_strain,
+                        critical_impact_speed_mps=(
+                            actor.fracture.critical_impact_speed_mps
+                        ),
+                        park_pos=actor.fracture.park_pos,
+                        contact_zone_m=actor.fracture.contact_zone_m,
+                        arm_after_steps=actor.fracture.arm_after_steps,
+                    )
+                    if actor.fracture is not None
+                    else None
+                ),
             )
         )
     return tuple(out)
@@ -422,6 +451,8 @@ class TactileBridge:
             ),
             valid=bool(state.object_valid[index]),
             vertices=vertices,
+            strain=float(state.object_strain[index]),
+            fracture_code=int(state.object_fractured[index]),
         )
 
     def start(self, cfg: TactileCfg | None = None) -> None:
@@ -701,6 +732,9 @@ class TactileBridge:
                 pose_xyzw=obj.pose_xyzw.astype(np.float32),
                 valid=obj.valid,
                 vertices=obj.vertices,
+                strain=obj.strain,
+                fractured=(obj.fracture_code != 0),
+                fracture_reason=fracture_reason_name(obj.fracture_code),
             )
         return TactileObservation(
             seq=state.seq,

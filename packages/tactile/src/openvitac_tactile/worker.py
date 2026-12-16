@@ -24,6 +24,7 @@ from typing import Any, cast
 from . import protocol
 from .config import (
     DEFAULT_UIPC_WORKSPACE,
+    FractureCfg,
     JointCfg,
     ObjectCfg,
     PadCfg,
@@ -146,7 +147,21 @@ def _pad_from_dict(raw: Mapping[str, Any]) -> PadCfg:
     )
 
 
+def _fracture_from_dict(raw: Mapping[str, Any]) -> FractureCfg:
+    return FractureCfg(
+        shards=tuple(str(name) for name in raw["shards"]),
+        fracture_strain=float(raw["fracture_strain"]),
+        critical_impact_speed_mps=float(raw["critical_impact_speed_mps"]),
+        park_pos=_tuple3(
+            raw.get("park_pos", (0.46, -1.10, 0.45)), "object.fracture.park_pos"
+        ),
+        contact_zone_m=float(raw.get("contact_zone_m", 0.002)),
+        arm_after_steps=int(raw.get("arm_after_steps", 8)),
+    )
+
+
 def _object_from_dict(raw: Mapping[str, Any]) -> ObjectCfg:
+    fracture_raw = raw.get("fracture")
     return ObjectCfg(
         name=str(raw["name"]),
         prim_path=str(raw["prim_path"]),
@@ -164,6 +179,12 @@ def _object_from_dict(raw: Mapping[str, Any]) -> ObjectCfg:
         ),
         fixed=bool(raw.get("fixed", False)),
         contact_object=bool(raw.get("contact_object", False)),
+        dormant=bool(raw.get("dormant", False)),
+        fracture=(
+            None
+            if fracture_raw is None
+            else _fracture_from_dict(_mapping(fracture_raw, "object.fracture"))
+        ),
         boxes=tuple(
             (
                 (float(center[0]), float(center[1]), float(center[2])),

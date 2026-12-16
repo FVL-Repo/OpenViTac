@@ -128,6 +128,14 @@ class ExpertWorld(Protocol):
         """
         ...
 
+    def object_strain(self, prim_name: str) -> float:
+        """Latest tactile ABD relative von Mises strain for ``prim_name``."""
+        ...
+
+    def object_fractured(self, prim_name: str) -> bool:
+        """Whether ``prim_name`` has fractured on the UIPC tactile solver."""
+        ...
+
     def expert_param(self, name: str) -> str | float:
         """Task setup metadata available to the scripted expert/success check.
 

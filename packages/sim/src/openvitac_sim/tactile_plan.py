@@ -17,6 +17,7 @@ from openvitac_tactile.config import (
     PadMaterialCfg,
     ResetCfg,
     Side,
+    SyncCfg,
     TactileCfg,
 )
 
@@ -138,12 +139,14 @@ def tactile_plan_from_scene(
     pads = tuple(_pad(binding) for binding in spec.sensors)
     settle = [binding.sensor.settle for binding in spec.sensors]
     max_steps = [p.max_steps for p in settle if p is not None]
+    has_fracture = any(obj.fracture is not None for obj in objs)
     return TactileCfg(
         enabled=bool(pads),
         pads=pads,
         objects=objs,
         joints=joints,
         include_uipc_fingers=include_uipc_fingers,
+        sync=SyncCfg(state_timeout_ms=5000.0) if has_fracture else SyncCfg(),
         reset=ResetCfg(
             settle_max_steps=max(max_steps) if max_steps else 0,
         ),

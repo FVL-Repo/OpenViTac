@@ -27,6 +27,7 @@ from openvitac_spec import (
     FRANKA_PANDA_XENSE,
     Actor,
     EmbodimentSpec,
+    FractureSpec,
     LightSpec,
     SceneSpec,
     default_sensors_for,
@@ -34,6 +35,7 @@ from openvitac_spec import (
 from openvitac_tactile.client import TactileRuntime, TactileUnavailable
 from openvitac_tactile.config import ObjectCfg, PadFrameCfg, TactileCfg, WorkerCfg
 from openvitac_tactile.protocol import (
+    FRACTURE_SQUEEZE,
     MAX_FEM_OBJECTS,
     MAX_FEM_VERTS,
     MAX_OBJECTS,
@@ -214,6 +216,88 @@ class PlanAndActorMappingTests(unittest.TestCase):
         expected = np.eye(4, dtype=np.float64)
         expected[:3, 3] = (0.1, -0.2, 0.3)
         np.testing.assert_allclose(T, expected)
+
+    def test_fracture_and_kappa_forwarding_plus_sync_timeout(self) -> None:
+        chip = Actor(
+            "grasp_chip/chip_curved_medium_visual.usda",
+            "/World/actors/chip",
+            authority="uipc",
+            tactile_mesh="grasp_chip/chip_curved_medium_tet.npz",
+            kappa_mpa=150.0,
+            fracture=FractureSpec(
+                shard_prims=("/World/actors/chip_shard_0",),
+                fracture_strain=0.0008,
+                critical_impact_speed_mps=0.09,
+            ),
+        )
+        shard = Actor(
+            "grasp_chip/chip_curved_shard_0_visual.usda",
+            "/World/actors/chip_shard_0",
+            authority="uipc",
+            tactile_mesh="grasp_chip/chip_curved_shard_0_tet.npz",
+            kappa_mpa=150.0,
+        )
+        mapped = {obj.name: obj for obj in objects_from_actors([chip, shard])}
+        self.assertEqual(mapped["chip"].kappa_mpa, 150.0)
+        self.assertFalse(mapped["chip"].dormant)
+        self.assertIsNotNone(mapped["chip"].fracture)
+        assert mapped["chip"].fracture is not None
+        self.assertEqual(mapped["chip"].fracture.shards, ("chip_shard_0",))
+        self.assertTrue(mapped["chip_shard_0"].dormant)
+
+        cfg_fracture = _plan(objects=tuple(mapped.values()))
+        self.assertEqual(cfg_fracture.sync.state_timeout_ms, 5000.0)
+        cfg_plain = _plan()
+        self.assertEqual(cfg_plain.sync.state_timeout_ms, 20.0)
+
+    def test_read_object_and_observation_forward_strain_and_fracture(self) -> None:
+        state = _blank_state(seq=3, finger_seq=1, physx_step=4, n_objects=1)
+        state.object_T[0] = np.eye(4, dtype=np.float64)
+        state.object_valid[0] = True
+        state.object_strain[0] = np.float32(0.0003)
+        state.object_fractured[0] = np.uint8(FRACTURE_SQUEEZE)
+
+        capture = _CaptureRuntime(state=state, initial_state=state)
+        bridge = TactileBridge(
+            _plan(
+                objects=(
+                    ObjectCfg(
+                        "chip",
+                        "/World/actors/chip",
+                        mesh_path="grasp_chip/chip_curved_medium_tet.npz",
+                    ),
+                )
+            ),
+            run_id="fracture_fwd",
+            runtime=cast(TactileRuntime, capture),
+        )
+        bridge.start()
+        left = np.eye(4, dtype=np.float64)
+        right = np.eye(4, dtype=np.float64)
+        bridge.reset(
+            pad_frames={"left": left, "right": right},
+            object_poses={"chip": np.eye(4, dtype=np.float64)},
+        )
+        h_chip = bridge.object_handle("chip")
+        obj_state = bridge.read_object(h_chip)
+        self.assertAlmostEqual(obj_state.strain, 0.0003, places=6)
+        self.assertEqual(obj_state.fracture_code, FRACTURE_SQUEEZE)
+
+        obs = bridge.exchange(
+            finger_sample_from_body_poses(
+                np.array([0, 0, 0, 0, 0, 0, 1], dtype=np.float64),
+                np.array([0, 0, 0, 0, 0, 0, 1], dtype=np.float64),
+                seq=2,
+                physx_step=5,
+            ),
+            wait=True,
+        )
+        self.assertIsNotNone(obs)
+        assert obs is not None
+        chip_obs = obs.objects["chip"]
+        self.assertAlmostEqual(chip_obs.strain, 0.0003, places=6)
+        self.assertTrue(chip_obs.fractured)
+        self.assertEqual(chip_obs.fracture_reason, "squeeze")
 
 
 class _CaptureRuntime:

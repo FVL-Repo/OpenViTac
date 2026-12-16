@@ -104,6 +104,14 @@ class TaskContext:
         """A reader for ``actor``'s position, ``dz`` above it, re-read every call."""
         return actor.track(self.world, dz=dz)
 
+    def strain(self, actor: Actor) -> float:
+        """Latest tactile ABD relative von Mises strain on ``actor``."""
+        return self.world.object_strain(actor.prim_path)
+
+    def fractured(self, actor: Actor) -> bool:
+        """Whether ``actor`` has fractured on the UIPC tactile solver."""
+        return self.world.object_fractured(actor.prim_path)
+
     # ---- verbs ----------------------------------------------------------
     def move_tool_to(
         self,

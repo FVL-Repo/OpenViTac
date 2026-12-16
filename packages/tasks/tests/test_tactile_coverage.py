@@ -14,7 +14,7 @@ ASSETS = Path(__file__).resolve().parents[3] / "assets"
 
 class TaskAssetInvariantsTests(unittest.TestCase):
     def test_every_task_has_valid_scene_uipc_meshes_and_contact_object(self) -> None:
-        self.assertGreaterEqual(len(TASKS), 9)
+        self.assertGreaterEqual(len(TASKS), 10)
         for name, task in TASKS.items():
             with self.subTest(task=name):
                 spec = task.scene_spec()

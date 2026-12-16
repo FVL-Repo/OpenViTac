@@ -84,6 +84,39 @@ class PoseWorld(Protocol):
 
 
 @dataclass(frozen=True)
+class FractureSpec:
+    """Threshold fracture handoff from an intact ABD body to dormant shards."""
+
+    shard_prims: tuple[str, ...]
+    fracture_strain: float
+    critical_impact_speed_mps: float
+    park_pos: Vec3 = (0.46, -1.10, 0.45)
+    contact_zone_m: float = 0.002
+    arm_after_steps: int = 8
+
+    def __post_init__(self) -> None:
+        if not self.shard_prims or any(not p for p in self.shard_prims):
+            raise ValueError("FractureSpec.shard_prims must be non-empty prim paths")
+        if len(set(self.shard_prims)) != len(self.shard_prims):
+            raise ValueError("FractureSpec.shard_prims must not contain duplicates")
+        if not math.isfinite(self.fracture_strain) or self.fracture_strain <= 0.0:
+            raise ValueError("FractureSpec.fracture_strain must be positive")
+        if (
+            not math.isfinite(self.critical_impact_speed_mps)
+            or self.critical_impact_speed_mps <= 0.0
+        ):
+            raise ValueError("FractureSpec.critical_impact_speed_mps must be positive")
+        if not math.isfinite(self.contact_zone_m) or self.contact_zone_m <= 0.0:
+            raise ValueError("FractureSpec.contact_zone_m must be positive")
+        if self.arm_after_steps < 0:
+            raise ValueError("FractureSpec.arm_after_steps must be non-negative")
+        if len(self.park_pos) != 3 or not all(
+            math.isfinite(value) for value in self.park_pos
+        ):
+            raise ValueError("FractureSpec.park_pos must be a finite 3-vector")
+
+
+@dataclass(frozen=True)
 class Actor:
     """A USD prop's spawn description, and the handle a task reads it through.
 
@@ -122,8 +155,10 @@ class Actor:
     contact_object: bool = False
     density: float | None = None  # rigid-body mass density (kg/m^3)
     constitution: Literal["abd", "fem"] = "abd"
+    kappa_mpa: float | None = None  # ABD bulk stiffness (constitution="abd")
     youngs_mpa: float | None = None  # FEM Young's modulus
     poisson: float | None = None  # FEM Poisson's ratio
+    fracture: FractureSpec | None = None
     name: str = ""  # task-local short id; empty means the prim path's leaf
     span_m: float | None = None  # grasped width, on a grasped object only
 
@@ -214,6 +249,26 @@ class Actor:
         elif self.youngs_mpa is not None or self.poisson is not None:
             raise ValueError(
                 "actor youngs_mpa/poisson only apply to constitution='fem'"
+            )
+        if self.kappa_mpa is not None:
+            if (
+                not self.dynamic
+                or self.authority != "uipc"
+                or self.constitution != "abd"
+            ):
+                raise ValueError(
+                    "actor kappa_mpa requires dynamic UIPC ABD actor "
+                    f"({self.prim_path!r})"
+                )
+            if not math.isfinite(self.kappa_mpa) or self.kappa_mpa <= 0.0:
+                raise ValueError("actor kappa_mpa must be positive")
+        if self.fracture is not None and (
+            not self.dynamic
+            or self.authority != "uipc"
+            or self.constitution != "abd"
+        ):
+            raise ValueError(
+                f"actor fracture requires dynamic UIPC ABD actor ({self.prim_path!r})"
             )
         if "/" in self.name:
             raise ValueError(
@@ -342,6 +397,39 @@ class SceneSpec:
                     f"SceneSpec.joints child {joint.child!r} of joint "
                     f"{joint.prim_path!r} matches no SceneSpec.actors prim_path"
                 )
+        actor_by_path = {actor.prim_path: actor for actor in self.actors}
+        claimed_shards: set[str] = set()
+        for actor in self.actors:
+            if actor.fracture is None:
+                continue
+            for shard_prim in actor.fracture.shard_prims:
+                if shard_prim == actor.prim_path:
+                    raise ValueError(
+                        f"actor {actor.prim_path!r} cannot declare itself as a shard"
+                    )
+                if shard_prim in claimed_shards:
+                    raise ValueError(
+                        f"shard prim {shard_prim!r} is claimed by multiple "
+                        "fracture specs"
+                    )
+                shard = actor_by_path.get(shard_prim)
+                if shard is None:
+                    raise ValueError(
+                        f"fracture shard {shard_prim!r} of {actor.prim_path!r} "
+                        "matches no SceneSpec.actors prim_path"
+                    )
+                if (
+                    not shard.dynamic
+                    or shard.authority != "uipc"
+                    or shard.constitution != "abd"
+                    or shard.fracture is not None
+                    or shard.contact_object
+                ):
+                    raise ValueError(
+                        f"fracture shard {shard_prim!r} must be a non-contact dynamic "
+                        "UIPC ABD actor without its own fracture spec"
+                    )
+                claimed_shards.add(shard_prim)
         if self.joint_pos is not None:
             self._validate_joint_pos()
 

@@ -4,6 +4,7 @@ from .base import Task
 from .tasks import (
     EmptyCanSelection,
     GearAssembly,
+    GraspChip,
     HardnessClassification,
     InsertBlock,
     InsertUsb,
@@ -16,6 +17,7 @@ from .tasks import (
 TaskName = Literal[
     "empty_can_selection",
     "gear_assembly",
+    "grasp_chip",
     "hardness_classification",
     "insert_block",
     "insert_USB",
@@ -28,6 +30,7 @@ TaskName = Literal[
 TASKS: dict[TaskName, Task] = {
     "empty_can_selection": EmptyCanSelection,
     "gear_assembly": GearAssembly,
+    "grasp_chip": GraspChip,
     "hardness_classification": HardnessClassification,
     "insert_block": InsertBlock,
     "insert_USB": InsertUsb,

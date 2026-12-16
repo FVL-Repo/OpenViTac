@@ -624,6 +624,14 @@ class EpisodeRunner:
                     steps_taken,
                 )
                 return "success", steps_taken, recorded_frames, None
+            if step_result.terminated:
+                reason = step_result.info.get("fracture_reason", "terminated")
+                logger.warning(
+                    "outcome=fail reason=%s step=%d",
+                    reason,
+                    steps_taken,
+                )
+                return "fail", steps_taken, recorded_frames, str(reason)
             if step_result.truncated:
                 logger.warning("policy hit step limit steps=%d", env.max_steps)
                 logger.warning("outcome=timeout reason=step-limit")
