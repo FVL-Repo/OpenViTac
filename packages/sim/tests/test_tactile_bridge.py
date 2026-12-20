@@ -207,9 +207,17 @@ class PlanAndActorMappingTests(unittest.TestCase):
 
         from openvitac_tasks.tasks.weight_classification import WeightClassification
 
-        wc = {obj.name: obj for obj in objects_from_actors(WeightClassification.actors)}
-        self.assertEqual(wc["light_block"].density_kg_m3, 100.0)
-        self.assertEqual(wc["heavy_block"].density_kg_m3, 30000.0)
+        densities_seen: set[float] = set()
+        for seed in range(8):
+            ep_spec = WeightClassification.scene_spec(WeightClassification.setup(seed))
+            wc = {
+                obj.name: obj
+                for obj in objects_from_actors(ep_spec.actors)
+                if not obj.fixed
+            }
+            self.assertEqual(list(wc), ["block"])
+            densities_seen.add(wc["block"].density_kg_m3)
+        self.assertEqual(densities_seen, {100.0, 30000.0})
 
     def test_body_pose_to_T_sets_translation_and_unit_rotation(self) -> None:
         T = body_pose_to_T(np.array([0.1, -0.2, 0.3, 0.0, 0.0, 0.0, 2.0]))

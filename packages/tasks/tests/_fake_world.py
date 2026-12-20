@@ -181,22 +181,19 @@ def make_classification_world(
     *,
     param_name: str,
     label: str,
-    blocks: Mapping[str, str],
     plates: Mapping[str, Pose3D],
     start_pos: Pose3D,
-    standby_by_label: Mapping[str, Pose3D],
     grasp_height: float,
+    block_name: str = "block",
     valid_close_qs: set[float] | None = None,
 ) -> FakeWorld:
-    """Build a FakeWorld for binary block-classification tasks."""
+    """Build a FakeWorld for single-slot binary block-classification tasks."""
     tool = gsmini_tool()
     poses: dict[str, Pose] = {
-        blocks[name]: (standby_by_label[name], (0.0, 0.0, 0.0, 1.0)) for name in blocks
+        block_name: (start_pos, (0.0, 0.0, 0.0, 1.0)),
     }
-    poses[blocks[label]] = (start_pos, (0.0, 0.0, 0.0, 1.0))
     for plate_name, plate_pos in plates.items():
         poses[plate_name] = (plate_pos, (0.0, 0.0, 0.0, 1.0))
-    target_key = blocks[label]
 
     def on_gripper(w: FakeWorld, q: float, prev: float) -> None:
         if abs(q - 0.04) < 1e-12:
@@ -214,7 +211,7 @@ def make_classification_world(
     def on_move(w: FakeWorld, pos: Pose3D, quat: QuatXYZW) -> None:
         if w.holding:
             px, py, pz = tool_center(pos, quat, tool)
-            w.poses[target_key] = ((px, py, pz - grasp_height), (0.0, 0.0, 0.0, 1.0))
+            w.poses[block_name] = ((px, py, pz - grasp_height), (0.0, 0.0, 0.0, 1.0))
 
     return FakeWorld(
         poses=poses,

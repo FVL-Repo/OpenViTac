@@ -17,43 +17,54 @@ class TaskAssetInvariantsTests(unittest.TestCase):
         self.assertGreaterEqual(len(TASKS), 10)
         for name, task in TASKS.items():
             with self.subTest(task=name):
-                spec = task.scene_spec()
-                self.assertEqual(spec.embodiment, task.embodiment)
-                self.assertTrue(spec.cameras, f"{name}: missing cameras")
-                self.assertTrue(spec.sensors, f"{name}: missing tactile sensors")
-                dynamic_uipc = [
-                    actor
-                    for actor in task.actors
-                    if actor.dynamic and actor.authority == "uipc"
+                specs = [
+                    task.scene_spec(),
+                    *(task.scene_spec(task.setup(s)) for s in range(8)),
                 ]
-                self.assertTrue(dynamic_uipc, f"{name}: no dynamic UIPC actors")
-                for actor in task.actors:
-                    if actor.usd:
-                        self.assertTrue(
-                            (ASSETS / actor.usd).exists(),
-                            f"{name}: missing asset {actor.usd}",
-                        )
-                    if actor.dynamic and actor.authority == "uipc":
-                        mesh_rel = actor.tactile_mesh or (
-                            actor.usd if actor.usd.endswith(".npz") else None
-                        )
-                        self.assertIsNotNone(
-                            mesh_rel, f"{name}:{actor.id} lacks tactile_mesh"
-                        )
-                        assert mesh_rel is not None
-                        mesh_path = ASSETS / mesh_rel
-                        self.assertTrue(mesh_path.is_file(), f"missing {mesh_path}")
-                        with np.load(mesh_path) as data:
-                            self.assertIn("verts", data)
-                            self.assertIn("tets", data)
+                for spec in specs:
+                    self.assertEqual(spec.embodiment, task.embodiment)
+                    self.assertTrue(spec.cameras, f"{name}: missing cameras")
+                    self.assertTrue(spec.sensors, f"{name}: missing tactile sensors")
+                    dynamic_uipc = [
+                        actor
+                        for actor in spec.actors
+                        if actor.dynamic and actor.authority == "uipc"
+                    ]
+                    self.assertTrue(dynamic_uipc, f"{name}: no dynamic UIPC actors")
+                    for actor in spec.actors:
+                        if actor.usd:
+                            self.assertTrue(
+                                (ASSETS / actor.usd).exists(),
+                                f"{name}: missing asset {actor.usd}",
+                            )
+                        if actor.dynamic and actor.authority == "uipc":
+                            mesh_rel = actor.tactile_mesh or (
+                                actor.usd if actor.usd.endswith(".npz") else None
+                            )
+                            self.assertIsNotNone(
+                                mesh_rel, f"{name}:{actor.id} lacks tactile_mesh"
+                            )
+                            assert mesh_rel is not None
+                            mesh_path = ASSETS / mesh_rel
+                            self.assertTrue(mesh_path.is_file(), f"missing {mesh_path}")
+                            with np.load(mesh_path) as data:
+                                self.assertIn("verts", data)
+                                self.assertIn("tets", data)
 
-                rand = task.setup(0)
-                if rand.contact_object is not None:
-                    self.assertIn(
-                        rand.contact_object,
-                        {a.prim_path for a in dynamic_uipc},
-                        f"{name}: {rand.contact_object!r} not in dynamic UIPC actors",
-                    )
+                for seed in range(8):
+                    rand = task.setup(seed)
+                    ep_dynamic = {
+                        a.prim_path
+                        for a in task.scene_spec(rand).actors
+                        if a.dynamic and a.authority == "uipc"
+                    }
+                    if rand.contact_object is not None:
+                        self.assertIn(
+                            rand.contact_object,
+                            ep_dynamic,
+                            f"{name}: {rand.contact_object!r} not in episode "
+                            "dynamic UIPC actors",
+                        )
 
 
 if __name__ == "__main__":

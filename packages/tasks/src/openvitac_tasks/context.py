@@ -47,9 +47,17 @@ def context_for(world: ExpertWorld, task: Task) -> TaskContext:
 
     The index is keyed by :attr:`openvitac_spec.Actor.id`; a second actor with
     the same id would make a task's lookup ambiguous, so it fails here instead.
+    When ``world`` exposes an episode ``spec``, its active actors take precedence
+    over the nominal ``task.actors``.
     """
+    spec = getattr(world, "spec", None)
+    source_actors: tuple[Actor, ...] = (
+        spec.actors
+        if spec is not None and isinstance(getattr(spec, "actors", None), tuple)
+        else task.actors
+    )
     actors: dict[str, Actor] = {}
-    for actor in task.actors:
+    for actor in source_actors:
         if actor.id in actors:
             raise ValueError(
                 f"task {task.name!r} declares two actors with id "

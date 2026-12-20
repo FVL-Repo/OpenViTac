@@ -48,15 +48,18 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class EpisodeRandomization:
-    """Per-episode sampled content: actor pose overrides plus flat metadata.
+    """Per-episode sampled content: actor overrides, pose overrides, and metadata.
 
-    ``actor_poses`` keys are full prim paths.  The maps stay pure Python data so
-    ``Task.setup`` can run before the sim app is launched.  ``metadata`` and
-    ``to_metadata`` values are restricted to HDF5-attribute scalar types.
+    ``actors`` optionally replaces ``Task.actors`` when building this episode's
+    :class:`~openvitac_spec.SceneSpec` so variant tasks spawn only participating
+    props.  ``actor_poses`` keys are full prim paths.  The maps stay pure Python
+    data so ``Task.setup`` can run before the sim app is launched.  ``metadata``
+    and ``to_metadata`` values are restricted to HDF5-attribute scalar types.
     """
 
     seed: int
     instruction: str
+    actors: tuple[Actor, ...] | None = None
     actor_poses: Mapping[str, ActorPose] = field(
         default_factory=dict[str, ActorPose]
     )
@@ -84,6 +87,8 @@ class EpisodeRandomization:
         return out
 
     def __post_init__(self) -> None:
+        if self.actors is not None and not self.actors:
+            raise ValueError("EpisodeRandomization.actors must not be empty")
         duplicates = set(self.expert_params) & set(self.metadata)
         if duplicates:
             raise ValueError(
@@ -186,7 +191,17 @@ class Task:
             cameras=tuple(new_cameras),
         )
 
-    def scene_spec(self) -> SceneSpec:
+    def episode_actors(
+        self, randomization: EpisodeRandomization | None = None
+    ) -> tuple[Actor, ...]:
+        """Actors spawned for ``randomization``, or nominal ``self.actors``."""
+        if randomization is not None and randomization.actors is not None:
+            return randomization.actors
+        return self.actors
+
+    def scene_spec(
+        self, randomization: EpisodeRandomization | None = None
+    ) -> SceneSpec:
         """Scene content for ``sim.Scene``; run params (steps/dt) stay with the cli."""
         light = self.light
         if light.texture_file is None:
@@ -195,7 +210,7 @@ class Task:
             embodiment=self.embodiment,
             sensors=self.sensors,
             cameras=self.cameras,
-            actors=self.actors,
+            actors=self.episode_actors(randomization),
             light=light,
             joints=self.joints,
             joint_pos=self.joint_pos,

@@ -1,10 +1,9 @@
 """WC (paper abbreviation): classify the block weight by touch, then place it on the
-matching plate.  Both blocks share one usd; only their PhysX mass density differs.
+matching plate.  Both variants share one usd and one scene slot
+(``/World/actors/block``); only their mass density differs.
 
-Per episode, ``seed`` samples one label.  That block starts at ``(0.38, 0, 0.002)``;
-the other block rests on the table at ``(0.30, +/-0.25, 0.002)`` (the legacy y=+/-1.0
-standby lies off the new table).  Legacy mapping: light -> blue plate, heavy ->
-yellow plate.
+Per episode, ``seed`` samples one label and spawns only that block at
+``(0.38, 0, 0.004)``.  Legacy mapping: light -> blue plate, heavy -> yellow plate.
 """
 from __future__ import annotations
 
@@ -30,13 +29,9 @@ _LABELS = ("light", "heavy")
 # The old stack used 2e5, but that 3.6 kg block slips in the current
 # binary-close PhysX gripper; 3e4 (0.54 kg) preserves a 300x contrast.
 _DENSITY_BY_LABEL = {"light": 1.0e2, "heavy": 3.0e4}
-# Both blocks are UIPC bodies: spawn 1.5 mm above the 2.5 mm table top (the
-# solver rejects an initial overlap with the fixed support body).
+# Spawn 1.5 mm above the 2.5 mm table top (the UIPC solver rejects an initial
+# overlap with the fixed support body).
 _BLOCK_START_POS = (0.38, 0.0, 0.004)
-_BLOCK_STANDBY_BY_LABEL = {
-    "light": (0.30, 0.25, 0.004),
-    "heavy": (0.30, -0.25, 0.004),
-}
 # UIPC fixed supports mirror the table and both plates (box centres/half
 # extents are actor-local metres; the tops sit on the authored 2.5 mm table
 # and 8 mm plate, as in roughness_classification).
@@ -89,22 +84,24 @@ _YELLOW_PLATE = Actor(
 # black_smooth_cuboid bounds +/-0.0075 m).
 _LIGHT_BLOCK = Actor(
     "roughness_task/black_smooth_cuboid.usd",
-    "/World/actors/light_block",
-    pos=_BLOCK_STANDBY_BY_LABEL["light"],
+    "/World/actors/block",
+    pos=_BLOCK_START_POS,
     authority="uipc",
+    contact_object=True,
     tactile_mesh="roughness_task/black_smooth_cuboid_tet.npz",
     density=_DENSITY_BY_LABEL["light"],
-    name="light_block",
+    name="block",
     span_m=0.01500,
 )
 _HEAVY_BLOCK = Actor(
     "roughness_task/black_smooth_cuboid.usd",
-    "/World/actors/heavy_block",
-    pos=_BLOCK_STANDBY_BY_LABEL["heavy"],
+    "/World/actors/block",
+    pos=_BLOCK_START_POS,
     authority="uipc",
+    contact_object=True,
     tactile_mesh="roughness_task/black_smooth_cuboid_tet.npz",
     density=_DENSITY_BY_LABEL["heavy"],
-    name="heavy_block",
+    name="block",
     span_m=0.01500,
 )
 _BLOCK_BY_LABEL = {"light": _LIGHT_BLOCK, "heavy": _HEAVY_BLOCK}
@@ -120,18 +117,13 @@ def _label(ctx: TaskContext) -> str:
 
 
 def _randomize(task: Task, seed: int) -> EpisodeRandomization:
-    """Sample the weight label and move the selected block to the shared start pose."""
+    """Sample the weight label and spawn only the selected block at the start pose."""
     label = random.Random(seed).choice(_LABELS)
     selected = _BLOCK_BY_LABEL[label]
-    other_label = "heavy" if label == "light" else "light"
-    other = _BLOCK_BY_LABEL[other_label]
     target = _PLATE_BY_LABEL[label]
     poses = {
         selected.prim_path: ActorPose(
             _BLOCK_START_POS, (0.0, 0.0, 0.0, 1.0)
-        ),
-        other.prim_path: ActorPose(
-            _BLOCK_STANDBY_BY_LABEL[other_label], (0.0, 0.0, 0.0, 1.0)
         ),
     }
     plate = target.id.removesuffix("_plate")
@@ -141,6 +133,7 @@ def _randomize(task: Task, seed: int) -> EpisodeRandomization:
             f"Classify the block weight by touch: place the {label} block on "
             f"the {plate} plate."
         ),
+        actors=(_PLATE, _BLUE_PLATE, _YELLOW_PLATE, selected),
         actor_poses=poses,
         contact_object=selected.prim_path,
         metadata={
@@ -245,7 +238,6 @@ WeightClassification = Task(
         _BLUE_PLATE,
         _YELLOW_PLATE,
         _LIGHT_BLOCK,
-        _HEAVY_BLOCK,
     ),
     instruction=(
         "Classify the block weight by touch: place the light block on the blue "

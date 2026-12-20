@@ -67,6 +67,9 @@ class RandomizationLike(Protocol):
     def instruction(self) -> str: ...
 
     @property
+    def actors(self) -> tuple[Actor, ...] | None: ...
+
+    @property
     def actor_poses(self) -> Mapping[str, ActorPose]: ...
 
     @property
@@ -98,7 +101,7 @@ class EnvTask(Protocol):
     @property
     def timeout_s(self) -> float: ...
 
-    def scene_spec(self) -> SceneSpec: ...
+    def scene_spec(self, randomization: Any = None) -> SceneSpec: ...
 
     def setup(
         self, seed: int, *, logger: Any = None
@@ -248,6 +251,8 @@ class Env:
         self._camera_roles = {
             camera.prim_path: camera.role for camera in task.cameras
         }
+        self._nominal_scene_spec = scene_spec
+        self._scene_spec = scene_spec
         self._tactile_enabled = tactile
         self._tactile_cfg: TactileCfg | None = (
             tactile_plan_from_scene(scene_spec) if tactile else None
@@ -273,6 +278,11 @@ class Env:
     @property
     def sim_dt_us(self) -> int:
         return self._sim_dt_us
+
+    @property
+    def scene_spec(self) -> SceneSpec:
+        """Active episode's scene specification, or nominal task spec before reset."""
+        return self._scene_spec
 
     @property
     def tactile_cfg(self) -> TactileCfg | None:
@@ -313,7 +323,11 @@ class Env:
         resolved_seed = _seed_runtime(seed)
         randomization = self._task.setup(resolved_seed, logger=active_logger)
 
-        scene_spec = self._task.scene_spec()
+        scene_spec = self._task.scene_spec(randomization)
+        require_tactile_worker(scene_spec.actors, tactile_worker=self._tactile_enabled)
+        episode_tactile_cfg = (
+            tactile_plan_from_scene(scene_spec) if self._tactile_enabled else None
+        )
         scene = Scene(
             scene_spec,
             self._sim_cfg,
@@ -336,6 +350,8 @@ class Env:
             raise
 
         self._scene = scene
+        self._scene_spec = scene_spec
+        self._tactile_cfg = episode_tactile_cfg
         self._randomization = randomization
         self._randomization_meta = metadata
         self._success_iter = None

@@ -1,9 +1,9 @@
 """RC (paper abbreviation): classify the block surface by touch, then place it on the
-matching plate.  The smooth and rough variants are distinct usd files.
+matching plate.  The smooth and rough variants are distinct usd files bound to one
+scene slot (``/World/actors/block``).
 
-Per episode, ``seed`` samples one label.  That block starts at ``(0.38, 0, 0.002)``;
-the other block rests on the table at ``(0.30, 0.25, 0.002)``.  Legacy mapping:
-smooth -> blue plate, rough -> yellow plate.
+Per episode, ``seed`` samples one label and spawns only that block at
+``(0.38, 0, 0.004)``.  Legacy mapping: smooth -> blue plate, rough -> yellow plate.
 """
 from __future__ import annotations
 
@@ -30,7 +30,6 @@ _LABELS = ("smooth", "rough")
 # Spawn 1.5 mm above it: UIPC rejects any initial overlap with the fixed
 # support body, so the block must start clear and settle onto it.
 _BLOCK_START_POS = (0.38, 0.0, 0.004)
-_BLOCK_STANDBY_POS = (0.30, 0.25, 0.004)
 # UIPC fixed supports mirror the PhysX table and the matching plate: box
 # centers/half extents are actor-local metres and their top faces sit exactly
 # on the authored surfaces (world z = 2.5 mm table, 8 mm plate).  Fixed bodies
@@ -80,29 +79,30 @@ _YELLOW_PLATE = Actor(
     authority="physx",
     name="yellow_plate",
 )
-# Both blocks are UIPC bodies; the episode's contact object is the selected one
-# (see _randomize), so neither is flagged here.  ``span_m`` is the width the
-# pads close across, i.e. the asset bounds (black_smooth_cuboid.usd
-# +/-0.00750 m, black_rough_cuboid.usd +/-0.00794 m).  The gel is the contact
-# surface on the UIPC path, so a blind close would crush it.
+# Each episode spawns only the sampled variant at ``/World/actors/block``.
+# ``span_m`` is the width the pads close across, i.e. the asset bounds
+# (black_smooth_cuboid.usd +/-0.00750 m, black_rough_cuboid.usd +/-0.00794 m).
+# The gel is the contact surface on the UIPC path, so a blind close would crush it.
 _SMOOTH_BLOCK = Actor(
     "roughness_task/black_smooth_cuboid.usd",
-    "/World/actors/smooth_block",
-    pos=_BLOCK_STANDBY_POS,
+    "/World/actors/block",
+    pos=_BLOCK_START_POS,
     authority="uipc",
+    contact_object=True,
     tactile_mesh="roughness_task/black_smooth_cuboid_tet.npz",
     density=_BLOCK_DENSITY,
-    name="smooth_block",
+    name="block",
     span_m=0.01500,
 )
 _ROUGH_BLOCK = Actor(
     "roughness_task/black_rough_cuboid.usd",
-    "/World/actors/rough_block",
+    "/World/actors/block",
     pos=_BLOCK_START_POS,
     authority="uipc",
+    contact_object=True,
     tactile_mesh="roughness_task/black_rough_cuboid_tet.npz",
     density=_BLOCK_DENSITY,
-    name="rough_block",
+    name="block",
     span_m=0.01588,
 )
 _BLOCK_BY_LABEL = {"smooth": _SMOOTH_BLOCK, "rough": _ROUGH_BLOCK}
@@ -118,18 +118,17 @@ def _label(ctx: TaskContext) -> str:
 
 
 def _randomize(task: Task, seed: int) -> EpisodeRandomization:
-    """Sample the label and place the selected block at the shared start pose."""
+    """Sample the label and spawn only the selected block at the start pose."""
     label = random.Random(seed).choice(_LABELS)
     selected = _BLOCK_BY_LABEL[label]
-    other = _BLOCK_BY_LABEL["rough" if label == "smooth" else "smooth"]
     target = _PLATE_BY_LABEL[label]
     poses = {
         selected.prim_path: ActorPose(_BLOCK_START_POS, (0.0, 0.0, 0.0, 1.0)),
-        other.prim_path: ActorPose(_BLOCK_STANDBY_POS, (0.0, 0.0, 0.0, 1.0)),
     }
     return EpisodeRandomization(
         seed=seed,
         instruction=f"Place the {label} block on the {target.id.replace('_', ' ')}.",
+        actors=(_PLATE, _BLUE_PLATE, _YELLOW_PLATE, selected),
         actor_poses=poses,
         contact_object=selected.prim_path,
         metadata={"roughness_label": label, "target_plate": target.id},
@@ -234,7 +233,6 @@ RoughnessClassification = Task(
         _PLATE,
         _BLUE_PLATE,
         _YELLOW_PLATE,
-        _SMOOTH_BLOCK,
         _ROUGH_BLOCK,
     ),
     instruction=(

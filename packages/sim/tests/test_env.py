@@ -217,6 +217,22 @@ class EnvUnitTests(unittest.TestCase):
                 self.assertTrue(scenes[0].closed)
                 self.assertFalse(scenes[1].closed)
                 self.assertEqual(obs1.physics_step, 0)
+                for sc in scenes:
+                    dyn = [a for a in sc.spec.actors if a.dynamic]
+                    self.assertEqual(
+                        [a.prim_path for a in dyn], ["/World/actors/block"]
+                    )
+                self.assertEqual(
+                    [a.density for a in scenes[1].spec.actors if a.dynamic],
+                    [float(env.randomization_metadata["block_density"])],
+                )
+                assert env.tactile_cfg is not None
+                non_fixed = [o for o in env.tactile_cfg.objects if not o.fixed]
+                self.assertEqual([o.name for o in non_fixed], ["block"])
+                self.assertEqual(
+                    non_fixed[0].density_kg_m3,
+                    float(env.randomization_metadata["block_density"]),
+                )
             self.assertTrue(scenes[1].closed)
 
     def test_steps_for_timeout_and_env_default(self) -> None:

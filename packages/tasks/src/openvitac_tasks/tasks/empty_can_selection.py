@@ -57,12 +57,6 @@ _WORK_POS_BY_BRAND = {
     "fanta": (0.5, 0.02, 0.004),
     "pepsi": (0.5, 0.20, 0.004),
 }
-_STANDBY_POS_BY_KEY = {
-    ("fanta", "light"): (0.25, 0.24, 0.004),
-    ("fanta", "heavy"): (0.25, 0.14, 0.004),
-    ("pepsi", "light"): (0.25, -0.14, 0.004),
-    ("pepsi", "heavy"): (0.25, -0.24, 0.004),
-}
 
 _BASKET_CONTAIN_HALF_XY = 0.06108
 _BASKET_CONTAIN_Z_MIN = 0.0
@@ -88,42 +82,44 @@ _BASKET = Actor(
 )
 _FANTA_LIGHT_CAN = Actor(
     "empty_can_selection/fanta_can_visual.usda",
-    "/World/actors/fanta_light_can",
-    pos=_STANDBY_POS_BY_KEY["fanta", "light"],
+    "/World/actors/fanta_can",
+    pos=_WORK_POS_BY_BRAND["fanta"],
     authority="uipc",
+    contact_object=True,
     tactile_mesh="empty_can_selection/fanta_can_tet.npz",
     density=_LIGHT_CAN_DENSITY,
-    name="fanta_light_can",
+    name="fanta_can",
     span_m=_CAN_SPANS["fanta"],
 )
 _FANTA_HEAVY_CAN = Actor(
     "empty_can_selection/fanta_can_visual.usda",
-    "/World/actors/fanta_heavy_can",
-    pos=_STANDBY_POS_BY_KEY["fanta", "heavy"],
+    "/World/actors/fanta_can",
+    pos=_WORK_POS_BY_BRAND["fanta"],
     authority="uipc",
     tactile_mesh="empty_can_selection/fanta_can_tet.npz",
     density=_HEAVY_CAN_DENSITY,
-    name="fanta_heavy_can",
+    name="fanta_can",
     span_m=_CAN_SPANS["fanta"],
 )
 _PEPSI_LIGHT_CAN = Actor(
     "empty_can_selection/pepsi_can_visual.usda",
-    "/World/actors/pepsi_light_can",
-    pos=_STANDBY_POS_BY_KEY["pepsi", "light"],
+    "/World/actors/pepsi_can",
+    pos=_WORK_POS_BY_BRAND["pepsi"],
     authority="uipc",
+    contact_object=True,
     tactile_mesh="empty_can_selection/pepsi_can_tet.npz",
     density=_LIGHT_CAN_DENSITY,
-    name="pepsi_light_can",
+    name="pepsi_can",
     span_m=_CAN_SPANS["pepsi"],
 )
 _PEPSI_HEAVY_CAN = Actor(
     "empty_can_selection/pepsi_can_visual.usda",
-    "/World/actors/pepsi_heavy_can",
-    pos=_STANDBY_POS_BY_KEY["pepsi", "heavy"],
+    "/World/actors/pepsi_can",
+    pos=_WORK_POS_BY_BRAND["pepsi"],
     authority="uipc",
     tactile_mesh="empty_can_selection/pepsi_can_tet.npz",
     density=_HEAVY_CAN_DENSITY,
-    name="pepsi_heavy_can",
+    name="pepsi_can",
     span_m=_CAN_SPANS["pepsi"],
 )
 _CAN_BY_KEY = {
@@ -147,16 +143,16 @@ def _can_grasp_height(brand: str) -> float:
 
 
 def _randomize(task: Task, seed: int) -> EpisodeRandomization:
-    """Sample which can brand is empty and scatter active cans at work poses."""
+    """Sample which can brand is empty and spawn only the two active cans."""
     rng = random.Random(seed)
     empty_brand = rng.choice(_BRANDS)
+    active_cans: list[Actor] = []
     poses: dict[str, ActorPose] = {}
     work_poses: dict[str, tuple[float, float, float]] = {}
     weights: dict[str, str] = {}
 
     for brand in _BRANDS:
         active_weight = "light" if brand == empty_brand else "heavy"
-        standby_weight = "heavy" if active_weight == "light" else "light"
         bx, by, bz = _WORK_POS_BY_BRAND[brand]
         dx = rng.uniform(-_CAN_XY_NOISE, _CAN_XY_NOISE)
         dy = rng.uniform(-_CAN_XY_NOISE, _CAN_XY_NOISE)
@@ -165,16 +161,14 @@ def _randomize(task: Task, seed: int) -> EpisodeRandomization:
         weights[brand] = active_weight
 
         active_can = _CAN_BY_KEY[brand, active_weight]
-        standby_can = _CAN_BY_KEY[brand, standby_weight]
+        active_cans.append(active_can)
         poses[active_can.prim_path] = ActorPose(wpos, (0.0, 0.0, 0.0, 1.0))
-        poses[standby_can.prim_path] = ActorPose(
-            _STANDBY_POS_BY_KEY[brand, standby_weight], (0.0, 0.0, 0.0, 1.0)
-        )
 
     empty_can = _CAN_BY_KEY[empty_brand, "light"]
     return EpisodeRandomization(
         seed=seed,
         instruction=task.instruction,
+        actors=(_PLATE, _BASKET, *active_cans),
         actor_poses=poses,
         contact_object=empty_can.prim_path,
         metadata={
@@ -307,8 +301,6 @@ EmptyCanSelection = Task(
         _PLATE,
         _BASKET,
         _FANTA_LIGHT_CAN,
-        _FANTA_HEAVY_CAN,
-        _PEPSI_LIGHT_CAN,
         _PEPSI_HEAVY_CAN,
     ),
     instruction="Find the empty can by touch and place it in the basket.",
