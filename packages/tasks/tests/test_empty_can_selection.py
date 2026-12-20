@@ -20,7 +20,6 @@ from openvitac_tasks.tasks.empty_can_selection import (
     _HEAVY_CAN_DENSITY,
     _LIGHT_CAN_DENSITY,
     _RETRACT_ABOVE_BASKET,
-    _STANDBY_POS_BY_KEY,
     _WORK_POS_BY_BRAND,
     EmptyCanSelection,
     _can_grasp_height,
@@ -98,20 +97,35 @@ def _ctx(world: FakeWorld) -> TaskContext:
 
 
 class EmptyCanSelectionTests(unittest.TestCase):
-    def test_randomizer_and_densities(self) -> None:
+    def test_randomizer_spawns_only_two_active_cans(self) -> None:
         r0 = EmptyCanSelection.setup(0)
         self.assertEqual(
             (r0.metadata["empty_can"], r0.metadata["pepsi_weight"]), ("pepsi", "light")
         )
-        self.assertEqual(r0.contact_object, _CAN_BY_KEY["pepsi", "light"].prim_path)
+        self.assertEqual(r0.contact_object, "/World/actors/pepsi_can")
         self.assertEqual(
-            r0.actor_poses[_CAN_BY_KEY["fanta", "light"].prim_path].position,
-            _STANDBY_POS_BY_KEY["fanta", "light"],
+            sorted(r0.actor_poses),
+            ["/World/actors/fanta_can", "/World/actors/pepsi_can"],
         )
+        spec0 = EmptyCanSelection.scene_spec(r0)
+        dyn0 = {a.prim_path: a for a in spec0.actors if a.dynamic}
+        self.assertEqual(
+            sorted(dyn0), ["/World/actors/fanta_can", "/World/actors/pepsi_can"]
+        )
+        self.assertEqual(dyn0["/World/actors/fanta_can"].density, _HEAVY_CAN_DENSITY)
+        self.assertEqual(dyn0["/World/actors/pepsi_can"].density, _LIGHT_CAN_DENSITY)
+        self.assertFalse(dyn0["/World/actors/fanta_can"].contact_object)
+        self.assertTrue(dyn0["/World/actors/pepsi_can"].contact_object)
+
         r1 = EmptyCanSelection.setup(1)
         self.assertEqual(r1.metadata["empty_can"], "fanta")
-        self.assertEqual(_CAN_BY_KEY["fanta", "light"].density, _LIGHT_CAN_DENSITY)
-        self.assertEqual(_CAN_BY_KEY["pepsi", "heavy"].density, _HEAVY_CAN_DENSITY)
+        self.assertEqual(r1.contact_object, "/World/actors/fanta_can")
+        spec1 = EmptyCanSelection.scene_spec(r1)
+        dyn1 = {a.prim_path: a for a in spec1.actors if a.dynamic}
+        self.assertEqual(dyn1["/World/actors/fanta_can"].density, _LIGHT_CAN_DENSITY)
+        self.assertEqual(dyn1["/World/actors/pepsi_can"].density, _HEAVY_CAN_DENSITY)
+        self.assertTrue(dyn1["/World/actors/fanta_can"].contact_object)
+        self.assertFalse(dyn1["/World/actors/pepsi_can"].contact_object)
         self.assertEqual(len(_BASKET.uipc_fixed_boxes), 5)
 
     def test_expert_searches_two_or_one_can_and_opens_if_closed(self) -> None:

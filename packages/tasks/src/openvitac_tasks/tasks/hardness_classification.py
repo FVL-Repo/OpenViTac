@@ -1,11 +1,10 @@
 """HC (paper abbreviation): classify the block hardness by touch, then place it on
-the matching plate.  Both blocks share one usd (``red_smooth_cuboid``); the hard
-block is ABD rigid (density 1e3) and the soft block is UIPC FEM Neo-Hookean
-(youngs 0.1 MPa, poisson 0.45, density 300).
+the matching plate.  Both variants share one usd (``red_smooth_cuboid``) and one
+scene slot (``/World/actors/block``); the hard block is ABD rigid (density 1e3) and
+the soft block is UIPC FEM Neo-Hookean (youngs 0.1 MPa, poisson 0.45, density 300).
 
-Per episode, ``seed`` samples one label.  That block starts at ``(0.38, 0, 0.004)``;
-the other block rests on the table at ``(0.30, +/-0.25, 0.004)``.  Legacy mapping:
-soft -> blue plate, hard -> yellow plate.
+Per episode, ``seed`` samples one label and spawns only that block at
+``(0.38, 0, 0.004)``.  Legacy mapping: soft -> blue plate, hard -> yellow plate.
 """
 from __future__ import annotations
 
@@ -32,12 +31,8 @@ _SOFT_YOUNGS_MPA = 0.1
 _SOFT_POISSON = 0.45
 _SOFT_DENSITY = 300.0
 _HARD_DENSITY = 1.0e3
-# Both blocks are UIPC bodies: spawn 1.5 mm above the 2.5 mm table top.
+# Spawn 1.5 mm above the 2.5 mm table top.
 _BLOCK_START_POS = (0.38, 0.0, 0.004)
-_BLOCK_STANDBY_BY_LABEL = {
-    "soft": (0.30, 0.25, 0.004),
-    "hard": (0.30, -0.25, 0.004),
-}
 _TABLE_SUPPORT_BOX = ((0.0, 0.0, 0.0013), (0.3, 0.3, 0.0012))
 _PLATE_SUPPORT_BOX = ((0.0, 0.0, 0.0033), (0.04, 0.04, 0.0027))
 _GRASP_HEIGHT = 0.055
@@ -78,26 +73,28 @@ _YELLOW_PLATE = Actor(
 )
 _HARD_BLOCK = Actor(
     "roughness_task/red_smooth_cuboid.usd",
-    "/World/actors/hard_red_block",
-    pos=_BLOCK_STANDBY_BY_LABEL["hard"],
+    "/World/actors/block",
+    pos=_BLOCK_START_POS,
     authority="uipc",
+    contact_object=True,
     constitution="abd",
     tactile_mesh="roughness_task/black_smooth_cuboid_tet.npz",
     density=_HARD_DENSITY,
-    name="hard_red_block",
+    name="block",
     span_m=0.01500,
 )
 _SOFT_BLOCK = Actor(
     "roughness_task/red_smooth_cuboid.usd",
-    "/World/actors/soft_red_block",
-    pos=_BLOCK_STANDBY_BY_LABEL["soft"],
+    "/World/actors/block",
+    pos=_BLOCK_START_POS,
     authority="uipc",
+    contact_object=True,
     constitution="fem",
     youngs_mpa=_SOFT_YOUNGS_MPA,
     poisson=_SOFT_POISSON,
     tactile_mesh="roughness_task/black_smooth_cuboid_tet.npz",
     density=_SOFT_DENSITY,
-    name="soft_red_block",
+    name="block",
     span_m=0.01500,
 )
 _BLOCK_BY_LABEL = {"hard": _HARD_BLOCK, "soft": _SOFT_BLOCK}
@@ -113,18 +110,13 @@ def _label(ctx: TaskContext) -> str:
 
 
 def _randomize(task: Task, seed: int) -> EpisodeRandomization:
-    """Sample the hardness label and move the selected block to the start pose."""
+    """Sample the hardness label and spawn only the selected block at the start pose."""
     label = random.Random(seed).choice(_LABELS)
     selected = _BLOCK_BY_LABEL[label]
-    other_label = "hard" if label == "soft" else "soft"
-    other = _BLOCK_BY_LABEL[other_label]
     target = _PLATE_BY_LABEL[label]
     poses = {
         selected.prim_path: ActorPose(
             _BLOCK_START_POS, (0.0, 0.0, 0.0, 1.0)
-        ),
-        other.prim_path: ActorPose(
-            _BLOCK_STANDBY_BY_LABEL[other_label], (0.0, 0.0, 0.0, 1.0)
         ),
     }
     plate = target.id.removesuffix("_plate")
@@ -141,6 +133,7 @@ def _randomize(task: Task, seed: int) -> EpisodeRandomization:
             f"Classify the block hardness by touch: place the {label} red "
             f"block on the {plate} plate."
         ),
+        actors=(_PLATE, _BLUE_PLATE, _YELLOW_PLATE, selected),
         actor_poses=poses,
         contact_object=selected.prim_path,
         metadata=metadata,
@@ -226,7 +219,6 @@ HardnessClassification = Task(
         _PLATE,
         _BLUE_PLATE,
         _YELLOW_PLATE,
-        _HARD_BLOCK,
         _SOFT_BLOCK,
     ),
     instruction=(

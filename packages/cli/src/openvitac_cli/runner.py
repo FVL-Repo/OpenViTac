@@ -338,7 +338,7 @@ def frame_from_observation(
             )
 
     actors: dict[str, npt.NDArray[np.float32]] = {}
-    for actor in env.task.actors:
+    for actor in env.scene_spec.actors:
         if not actor.dynamic:
             continue
         name = actor.prim_path.rsplit("/", 1)[-1]

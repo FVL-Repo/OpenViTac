@@ -1390,6 +1390,11 @@ class Scene:
         return self._logger
 
     @property
+    def spec(self) -> SceneSpec:
+        """Read-only scene specification built for this episode."""
+        return self._spec
+
+    @property
     def embodiment(self) -> EmbodimentSpec:
         """Public read-only view for the gripper adapters (spec is pure data)."""
         return self._spec.embodiment
